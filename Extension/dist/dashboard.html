@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Temu Listing Manager</title><link rel="stylesheet" href="dashboard.css"/></head>
+<body>
+<header class="topbar"><div class="brand"><div class="logo">T</div><div><h1>Temu Listing <span>Manager</span></h1><p>Nghiên cứu đối thủ và tự động đăng sản phẩm lên Seller</p></div></div><div class="topbar-actions"><span id="version">v1.3.24</span><button id="open-pricing" class="button primary">Bảng tính giá</button><button id="refresh" class="button light">Làm mới</button><button id="backup" class="button light">Sao lưu JSON</button></div></header>
+<main class="layout">
+  <section class="intro"><div><h2>Nghiên cứu · Chọn sản phẩm · Đăng bán</h2><p>Nghiên cứu sản phẩm và quản lý đăng bán ngay trên một tab Chrome, không cần ánh xạ Goods ID thủ công.</p></div><div id="banner" class="banner">Mở shop đối thủ, quét toàn bộ sản phẩm rồi lọc theo lượt bán, giá.</div></section>
+  <div class="stats"><article class="stat"><div>Sản phẩm đã lưu</div><strong id="stat-products">0</strong></article><article class="stat"><div>Đã chọn để đăng</div><strong id="stat-selected">0</strong></article><article class="stat"><div>Sản phẩm Seller đủ điều kiện</div><strong id="stat-eligible">0</strong></article><article class="stat"><div>Đã Submit trong đợt hiện tại</div><strong id="stat-submitted">0</strong></article></div>
+  <section class="panel" id="research-section">
+    <div class="section-title"><div><span class="eyebrow">01 / NGHIÊN CỨU</span><h3>Quét sản phẩm shop đối thủ</h3>
+      <p>Quét tất cả sản phẩm, kể cả chưa có lượt bán. Tự mở thêm sản phẩm qua See more; bỏ qua mục Top picks for you. Có thể lọc sản phẩm bán chạy tại Thư viện.</p></div></div>
+    <div class="controls research-controls"><label class="field flex"><span>Tab shop đối thủ</span><select id="shop-tabs"><option value="">Chưa tìm thấy tab shop</option></select></label>
+      <button id="reload-tabs" class="button light">Tìm tab</button><button id="scan-all" class="button primary">Quét tất cả</button><button id="cancel-scan" class="button danger-outline">Dừng</button></div>
+    <div class="subtext" id="scan-status" aria-live="polite">Chưa bắt đầu quét.</div>
+    <div class="source-research-entry"><div><strong>Spy sản phẩm Amazon &amp; Walmart</strong><span>Tìm bằng từ khóa · Quét trang Search · Instacart: Coming Soon</span></div><button id="open-source-research" class="button light" type="button">Mở Multi-Source Search</button></div>
+  </section>
+  <section class="panel" id="library-section"><div class="section-title"><div><span class="eyebrow">02 / LỰA CHỌN</span><h3>Thư viện sản phẩm</h3><p>Chọn sản phẩm để đăng vào shop Seller đang kết nối. Các sản phẩm đã Submit chỉ bị khóa trong chính shop đó.</p></div><div class="select-count" id="selection-badge">Đã chọn 0</div></div>
+    <div class="filters" id="product-filters">
+      <div class="filter-row filter-primary">
+        <label class="field"><span>Shop đối thủ</span><select id="shop-filter"><option value="">Tất cả shop đã quét</option></select></label>
+        <label class="field flex"><span>Tìm sản phẩm</span><input id="search-products" type="search" placeholder="Tên sản phẩm, Goods ID hoặc tên shop"/></label>
+        <label class="field"><span>Sắp xếp</span><select id="sort-products">
+          <option value="sold_desc">Bán nhiều đến ít</option><option value="sold_asc">Bán ít đến nhiều</option>
+          <option value="shop_order">Thứ tự hiển thị trên shop</option><option value="price_asc">Giá thấp đến cao</option>
+          <option value="price_desc">Giá cao đến thấp</option><option value="recent">Mới quét gần đây</option>
+        </select></label>
+      </div>
+      <div class="filter-row filter-secondary">
+        <label class="field"><span>Trạng thái bán</span><select id="sold-filter"><option value="all">Tất cả sản phẩm</option><option value="has_sold">Đã có lượt bán (&gt; 0)</option><option value="no_sold">Chưa hiển thị lượt bán</option></select></label>
+        <label class="field small-field"><span>Lượt bán tối thiểu</span><input id="minimum-sold" type="number" min="0" step="1" placeholder="Bất kỳ"/></label>
+        <label class="field small-field"><span>Giá thấp nhất ($)</span><input id="minimum-price" type="number" min="0" step="0.01" placeholder="Bất kỳ"/></label>
+        <label class="field small-field"><span>Giá cao nhất ($)</span><input id="maximum-price" type="number" min="0" step="0.01" placeholder="Bất kỳ"/></label>
+        <label class="field"><span>Trạng thái đăng bán</span><select id="listing-filter"><option value="all">Tất cả trạng thái</option><option value="available">Có thể đăng vào shop này</option><option value="submitted">Đã Submit vào shop này</option></select></label>
+        <button id="reset-filters" class="button light filter-reset" title="Đặt lại bộ lọc, không xóa lựa chọn đã chọn">Đặt lại bộ lọc</button>
+      </div>
+      <div class="filter-footer"><div id="filter-summary" aria-live="polite">Tất cả sản phẩm</div><div class="selection-tools"><button id="select-all" class="button light">Chọn tất cả kết quả lọc</button><button id="clear-selection" class="button light">Bỏ chọn</button></div></div>
+      <p id="filter-warning" class="filter-warning" hidden></p>
+    </div>
+    <div class="library-management"><span class="small-description" id="library-selection-hint">Chế độ đăng bán: tích chọn sản phẩm để đăng. Muốn xóa sản phẩm đã quét, bấm Xóa sản phẩm.</span><div class="library-management-buttons"><button id="delete-mode" class="button danger-outline">Xóa sản phẩm</button><button id="delete-selected" class="button danger-filled" hidden disabled>Xóa mục đã chọn (0)</button></div></div>
+    <div class="subtext seller-library-status" id="library-mall-status">Trạng thái đăng bán theo Mall ID của shop Seller hiện tại.</div></div>
+    <div class="table-frame"><table class="products-table"><thead><tr><th class="col-check"><input type="checkbox" id="select-visible" title="Chọn sản phẩm trong trang này (tối đa 25)"/></th><th>Sản phẩm / link Temu</th><th>Đã bán</th><th>Giá đối thủ</th><th>Giá Base đề xuất</th><th title="Thứ tự sản phẩm trong lần quét gần nhất">Xếp hạng / Thứ tự</th><th>Trạng thái thư viện</th></tr></thead><tbody id="product-rows"><tr><td colspan="7" class="empty">Quét shop Temu để hiển thị sản phẩm.</td></tr></tbody></table></div><div class="library-pagination"><span id="list-count" class="footnote">Chưa có sản phẩm.</span><nav class="pagination-actions" aria-label="Phân trang thư viện sản phẩm"><button id="library-prev" class="button light">Trang trước</button><div id="library-page-numbers" class="page-numbers"></div><button id="library-next" class="button light">Trang sau</button><span id="library-page-status" class="page-status">Trang 1 / 1 · 25 sản phẩm/trang</span></nav></div><div class="footnote base-price-note" id="competitor-formula-note">Giá Base tự tính dùng thiết lập đã lưu trong Bảng tính giá. Khi chưa có thiết lập: Base trước promotion = (Giá đối thủ − 3 USD phí dự kiến) ÷ (1 − 15% promotion shop mình). Giá nhập tay được giữ nguyên và chưa gửi đến Seller Editor.</div>
+  </section>
+  <section class="panel" id="listing-section"><div class="section-title"><div><span class="eyebrow">03 / ĐĂNG BÁN</span><h3>Quản lý sản phẩm &amp; Đăng bán</h3><p>Tự nhận diện shop từ tab Seller Products. <strong>Chỉnh sửa sản phẩm</strong> dùng tab <strong>Incomplete</strong>; <strong>Cập nhật giá</strong> dùng Base đề xuất tại tab <strong>Inactive</strong>; <strong>Tồn kho</strong> hiện chỉ đọc.</p></div></div>
+    <div class="seller-ops-panel" id="seller-operations">
+      <div class="seller-ops-head"><strong>Quản lý Seller · Khu vực làm việc</strong><span class="ops-phase">Chỉnh sửa sản phẩm &amp; Giá có hàng đợi · Danh mục/Tồn kho chỉ đọc</span></div>
+      <div class="seller-session-row" aria-label="Shop Seller hiện tại">
+        <div class="seller-session-info">
+          <span class="seller-session-label">Shop hiện tại</span>
+          <div id="seller-shop-badge" class="seller-shop-badge unavailable" role="status" aria-live="polite">Đang kiểm tra tab Seller Products...</div>
+        </div>
+        <button id="reload-seller-tabs" class="button light" type="button">Đồng bộ shop</button>
+      </div>
+      <div id="seller-tab-note" class="seller-tab-note" role="status">Đang chờ tab Seller Products.</div>
+      <div class="seller-operation-buttons" role="group" aria-label="Chức năng quản lý và đăng bán Seller">
+        <button id="ops-initial" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm</span><small>Quét &amp; Hàng đợi · Incomplete</small></button>
+        <button id="ops-inactive-edit" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm · Inactive</span><small>Quét &amp; Hàng đợi · Inactive</small></button>
+        <button id="ops-category" class="button operation-button" type="button" aria-pressed="false"><span>Chỉnh sửa danh mục</span><small>Chỉ đọc · Incomplete</small></button>
+        <button id="ops-price" class="button operation-button" type="button" aria-pressed="false"><span>Cập nhật giá</span><small>Quét &amp; cập nhật · Inactive</small></button>
+        <button id="ops-stock" class="button operation-button" type="button" aria-pressed="false"><span>Cập nhật tồn kho</span><small>Chỉ đọc · Inactive</small></button>
+      </div>
+      <div class="seller-ops-status" id="seller-ops-status" aria-live="polite">Mở Seller Products rồi chọn chức năng.</div>
+      <div id="initial-listing-workspace" class="initial-listing-workspace" hidden>
+        <div class="initial-workspace-header compact">
+          <strong>Hàng đợi chỉnh sửa</strong>
+        </div>
+        <div class="subtext batch-mall" id="batch-mall-status" hidden></div>
+        <div class="small-description compact" id="target-status">Chưa quét Seller Incomplete.</div>
+    <div class="runbox"><div><strong id="queue-state">Chưa chạy · 0 nguồn</strong><p id="queue-note">Chọn nguồn rồi bấm Đăng lên shop của tôi.</p></div><div class="run-actions"><button id="start" class="button primary">Đăng lên shop của tôi (0)</button><button id="pause" class="button light">Tạm dừng</button><button id="resume" class="button light">Tiếp tục</button><button id="retry" class="button light">Thử lại</button><button id="check-result" class="button light" title="Chỉ xác minh kết quả Submit chưa rõ, không Submit lại">Kiểm tra kết quả</button><button id="reset" class="button danger-outline">Xóa hàng đợi</button></div></div>
+    <div class="progress"><div id="progress-bar" class="progress-fill"></div></div><div class="progress-line"><span id="progress-label">0 / 0 sản phẩm</span><span id="step-label">Không có bước đang chạy</span></div>
+    <details class="advanced"><summary>Thiết lập độ trễ &amp; chẩn đoán</summary><div class="controls"><label class="field"><span>Trễ giữa các bước (giây)</span><input id="step-delay" type="number" min="1" max="60" value="3"/></label><label class="field"><span>Trễ giữa các sản phẩm (giây)</span><input id="item-delay" type="number" min="1" max="300" value="5"/></label><button id="save-delays" class="button light">Lưu độ trễ</button><button id="export-log" class="button light">Xuất nhật ký chẩn đoán</button></div></details>
+      </div>
+      <div id="price-update-workspace" class="price-update-workspace" hidden>
+        <div class="price-update-heading"><strong>Hàng đợi cập nhật giá</strong><span id="price-update-state">Chưa có bản giá</span></div>
+        <p id="price-update-note" class="small-description" role="status" aria-live="polite">Tải Inactive để đối chiếu nguồn và xem giá trước khi gửi.</p>
+        <div class="price-update-actions">
+          <button id="price-update-start" class="button primary" type="button" disabled>Gửi cập nhật giá (0)</button>
+          <button id="price-update-pause" class="button light" type="button" disabled>Tạm dừng</button>
+          <button id="price-update-resume" class="button light" type="button" disabled>Tiếp tục</button>
+          <button id="price-update-retry" class="button light" type="button" disabled>Thử lại bước an toàn</button>
+          <button id="price-update-check" class="button light" type="button" disabled title="Chỉ đọc bằng chứng; không gửi giá lần nữa">Kiểm tra kết quả</button>
+          <button id="price-update-reset" class="button danger-outline" type="button" disabled>Xóa hàng đợi giá</button>
+        </div>
+        <div class="progress"><div id="price-update-progress-bar" class="progress-fill"></div></div>
+        <div class="progress-line"><span id="price-update-progress">0 / 0 mục đã gửi</span><span id="price-update-step">Chưa chạy</span></div>
+        <div class="price-update-selection"><button id="price-select-all" class="button light" type="button">Chọn tất cả đủ điều kiện</button><button id="price-clear-selection" class="button light" type="button">Bỏ chọn</button><span id="price-selection-note"></span></div>
+        <p class="price-update-disclosure">Giá mới có thể áp dụng cho SKU cùng màu và làm mất hiệu lực các đề nghị giá khác. “Đã gửi giá” nghĩa là yêu cầu đã được nhận, chưa xác nhận giá đã có hiệu lực.</p>
+      </div>
+      <div id="ops-filters" class="ops-filter-toolbar" hidden>
+        <label class="field" id="ops-stage-field"><span>Giai đoạn xử lý</span><select id="ops-stage-filter"><option value="">Tất cả giai đoạn</option></select></label>
+        <label class="field flex"><span>Tìm Goods ID, SKU ID, tên sản phẩm</span><input id="ops-search" type="search" placeholder="Lọc sản phẩm của shop hiện tại" autocomplete="off"/></label>
+        <button id="ops-clear-filters" class="button light" type="button">Hiện tất cả</button>
+      </div>
+      <div id="ops-workflow-metrics" class="ops-workflow-metrics" hidden></div>
+      <div class="seller-ops-summary" id="seller-ops-summary" hidden>
+        <span id="ops-count">0 sản phẩm</span><span id="ops-pages">0 trang</span><span id="ops-substatus">Chưa có trạng thái</span><span id="ops-price-status">—</span>
+      </div>
+      <div class="table-frame ops-table-frame">
+        <table class="seller-ops-table"><thead><tr><th>STT / Trang</th><th>Sản phẩm / Goods ID</th><th>SKU ID</th><th>Danh mục</th><th>Trạng thái / Quy trình</th><th>Giá Base</th><th>Số lượng</th></tr></thead>
+          <tbody id="seller-ops-rows"><tr><td class="empty" colspan="7">Chưa có dữ liệu sản phẩm Seller.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="library-pagination ops-pagination"><span id="ops-page-note" class="footnote">Chọn chức năng để xem sản phẩm Seller. Chỉnh sửa sản phẩm có Queue phía trên và trạng thái ngay trong bảng.</span><nav class="pagination-actions"><button id="ops-prev" class="button light" type="button" disabled>Trang trước</button><span id="ops-page-label" class="page-status">Trang 1 / 1</span><button id="ops-next" class="button light" type="button" disabled>Trang sau</button></nav></div>
+
+    </div>
+  </section>
+  <section class="hint">Chỉ thao tác trên các listing bạn quản lý. Xác minh thông tin sản phẩm, quyền sử dụng nội dung/hình ảnh và quy định Temu trước khi sửa. Submit thành công không đồng nghĩa Temu đã duyệt hoặc công khai sản phẩm.</section>
+</main><script src="dashboard.js"></script></body></html>

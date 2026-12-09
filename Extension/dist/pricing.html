@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Temu Pricing Calculator | Temu Listing Manager</title>
+  <link rel="stylesheet" href="dashboard.css"/>
+  <link rel="stylesheet" href="pricing.css"/>
+</head>
+<body class="pricing-page">
+  <header class="topbar">
+    <div class="brand"><div class="logo">T</div><div><h1>Temu Listing <span>Manager</span></h1><p>Bảng tính giá · Giá đối thủ và giá vốn</p></div></div>
+    <div class="topbar-actions"><button id="open-dashboard" class="button light">← Trang quản lý</button><span id="version">v1.3.24</span></div>
+  </header>
+  <main class="pricing-layout">
+    <div class="pricing-intro">
+      <div><span class="eyebrow">04 / TÍNH GIÁ</span><h2>Bảng tính giá Base Temu</h2><p>Nhập Cost để tính Base Price cần điền trong Temu Seller. Tính đúng các kịch bản ROAS của bảng Excel và giới hạn chênh lệch giá sau Promotion tối đa $3.</p></div>
+      <span class="tag-independent">Công cụ độc lập · Chưa tự chỉnh Seller</span>
+    </div>
+    <section class="panel competitor-settings-panel" aria-labelledby="competitor-settings-title">
+      <div class="section-title"><div>
+        <span class="eyebrow">THƯ VIỆN / GIÁ BASE ĐỀ XUẤT TỰ ĐỘNG</span>
+        <h3 id="competitor-settings-title">Điều chỉnh giá theo đối thủ</h3>
+        <p>Dùng giá khách thấy ở shop đối thủ làm mục tiêu, trừ phí cộng thêm dự kiến rồi tính ngược ra Base theo promotion shop mình sẽ chạy. Không cần đoán mức promotion của đối thủ.</p>
+      </div></div>
+      <div class="competitor-settings-layout">
+        <div class="competitor-settings-fields">
+          <label class="field"><span>Cách tính Base cho shop mình</span><select id="competitor-model">
+            <option value="promotion-plus-add-on" selected>Tính Base trước promotion của shop mình</option>
+            <option value="base-plus-add-on">Không chạy promotion</option>
+          </select></label>
+          <label class="field"><span>Phí Temu cộng thêm dự kiến (USD)</span><input id="competitor-add-on" type="number" min="0" max="1000" step="0.01" value="3"/></label>
+          <label class="field"><span>Chênh lệch giá với đối thủ (USD; dương = rẻ hơn)</span><input id="competitor-target-difference" type="number" min="-1000" max="1000" step="0.01" value="0"/></label>
+          <label class="field"><span>Promotion shop mình sẽ chạy (%)</span><input id="competitor-promotion" type="number" min="0" max="99.9" step="0.1" value="15"/><small class="competitor-field-hint">Tỷ lệ bạn sẽ cài khi chạy promotion.</small></label>
+        </div>
+        <div class="competitor-preview">
+          <label class="field"><span>Giá đối thủ hiển thị mẫu ($)</span><input id="competitor-example-price" type="number" min="0.01" step="0.01" value="32.85"/></label>
+          <div class="competitor-preview-values" aria-live="polite">
+            <div class="competitor-preview-base"><span>1 · Base cần nhập Seller</span><strong id="competitor-base-preview">$35.12</strong><small>Giá gốc để nhập vào Seller.</small></div>
+            <div><span id="competitor-after-promotion-label">2 · Sau promotion 15% · chưa phí</span><strong id="competitor-after-promotion-preview">$29.85</strong></div>
+            <div><span>3 · Giá khách thấy dự kiến</span><strong id="competitor-buyer-preview">$32.85</strong></div>
+          </div>
+          <p id="competitor-formula-preview" class="competitor-formula-preview">Base = ($32.85 − $3.00) ÷ (1 − 15%) = $35.12 · làm tròn lên.</p>
+          <p class="warning-note">Ước tính theo phí và promotion bạn nhập; phí thực tế có thể khác. Kết quả chưa đối chiếu giá vốn hoặc lợi nhuận.</p>
+        </div>
+      </div>
+      <div class="pricing-actions"><button id="competitor-save" class="button primary">Lưu &amp; áp dụng vào Thư viện</button><button id="competitor-reset" class="button light">Mặc định: phí $3 · promo 15%</button></div>
+      <p id="competitor-settings-status" class="settings-status" role="status" aria-live="polite">Thiết lập này độc lập với bảng tính giá vốn.</p>
+    </section>
+    <div class="pricing-grid">
+      <section class="panel pricing-input-panel">
+        <div class="section-title"><div><span class="eyebrow">DỮ LIỆU ĐẦU VÀO</span><h3>Giá vốn &amp; thông số tính giá</h3><p>Thay đổi thông số để xem kết quả tức thời. Bấm Lưu thiết lập để dùng lại.</p></div></div>
+        <label class="field cost-field" for="cost"><span>Giá nhập sản phẩm (B3) · USD</span><input id="cost" type="number" inputmode="decimal" min="0.01" step="0.01" value="5.94"/></label>
+        <div class="settings-grid">
+          <label class="field"><span>Phí vận chuyển / đơn (B4) · $</span><input id="shipping" type="number" min="0" step="0.01"/></label>
+          <label class="field"><span>Phí kho &amp; xử lý (B5) · $</span><input id="warehouseHandling" type="number" min="0" step="0.01"/></label>
+          <label class="field"><span>Dự phòng rủi ro theo vốn (B6) · %</span><input id="riskPercent" type="number" min="0" max="100" step="0.1"/></label>
+          <label class="field"><span>Lãi tối thiểu (B7) · %</span><input id="profitMinPercent" type="number" min="0" step="0.1"/></label>
+          <label class="field"><span>Lãi tối đa (B8) · %</span><input id="profitMaxPercent" type="number" min="0" step="0.1"/></label>
+          <label class="field"><span>ROAS MIN (B9)</span><input id="roasMin" type="number" min="1.01" step="0.1"/></label>
+          <label class="field"><span>ROAS MAX (B10)</span><input id="roasMax" type="number" min="1.01" step="0.1"/></label>
+        </div>
+        <div class="settings-divider"><span>GIÁ BASE / KHUYẾN MÃI</span></div>
+        <div class="settings-grid">
+          <label class="field"><span>Hệ số nhân Base (E26) · ×</span><input id="baseMultiplier" type="number" min="0.01" step="0.01"/></label>
+          <label class="field"><span>Mức giảm khuyến mãi (E30) · %</span><input id="promotionPercent" type="number" min="0" max="99.9" step="0.1"/></label>
+          <label class="field"><span>Chênh lệch tối đa dưới B24 · $</span><input id="maxPriceGap" type="number" min="0" max="3" step="0.01"/></label>
+        </div>
+        <div class="pricing-actions"><button id="save-settings" class="button primary">Lưu thiết lập</button><button id="reset-defaults" class="button light">Khôi phục mặc định</button></div>
+        <p id="settings-status" class="settings-status" role="status" aria-live="polite">Cấu hình được lưu trong Chrome profile hiện tại.</p>
+      </section>
+      <section class="pricing-results" aria-live="polite">
+        <div class="panel price-highlight">
+          <span class="eyebrow">E26 / GIÁ BASE CẦN NHẬP SELLER</span>
+          <div class="hero-price-row"><strong id="base-price">$30.04</strong><button id="copy-base" class="button primary">Sao chép giá Base</button></div>
+          <p>Giá Base cần nhập vào Temu Seller. Luôn làm tròn lên 2 chữ số để tuân thủ mức chênh lệch cho phép.</p>
+          <div class="result-pair"><div><span>Giá sau Promotion (E30)</span><strong id="promo-price">$21.03</strong></div><div><span>Chênh lệch dưới B24</span><strong id="gap-value">$2.07</strong></div></div>
+          <div id="guardrail-status" class="guardrail ok">Trong giới hạn $3.00</div>
+        </div>
+        <div class="panel benchmark-panel">
+          <span class="eyebrow">KHOẢNG GIÁ ĐỀ XUẤT</span>
+          <div class="benchmark-grid"><div><span>B24 · Giá thấp nhất</span><strong id="suggested-min">$23.10</strong></div><div><span>B25 · Giá cao nhất</span><strong id="suggested-max">$30.66</strong></div></div>
+          <div class="formula-note">E26 = MAX(B24 × multiplier, (B24 − max gap) ÷ (1 − discount)). Sau khi làm tròn, kiểm tra lại giá E30.</div>
+        </div>
+        <div class="panel profitability-panel">
+          <span class="eyebrow">KIỂM TRA LỢI NHUẬN · ƯỚC TÍNH</span>
+          <div class="profit-row"><span>Ước tính lợi nhuận ở ROAS MAX</span><strong id="profit-roas-max">—</strong></div>
+          <div class="profit-row"><span>Ước tính lợi nhuận ở ROAS MIN</span><strong id="profit-roas-min">—</strong></div>
+          <p id="profit-warning" class="warning-note">Chênh lệch $3 không bảo đảm có lãi; ROAS thực tế có thể khác giả định.</p>
+        </div>
+      </section>
+    </div>
+    <section class="panel detailed-calculations">
+      <div class="section-title"><div><span class="eyebrow">CHI TIẾT CÔNG THỨC EXCEL</span><h3>Các bước tính giá</h3><p>Đối chiếu trực tiếp với các ô trong bảng tính hiện tại.</p></div></div>
+      <div class="pricing-tables">
+        <div class="table-frame"><table><thead><tr><th>Excel</th><th>Kết quả tính</th><th>USD</th></tr></thead><tbody>
+          <tr><td>B11</td><td>Tiền dự phòng rủi ro</td><td id="risk-amount">—</td></tr>
+          <tr><td>B12</td><td>Tổng giá vốn</td><td id="base-cost">—</td></tr>
+          <tr><td>B13</td><td>Lãi tối thiểu</td><td id="profit-min">—</td></tr>
+          <tr><td>B14</td><td>Lãi tối đa</td><td id="profit-max">—</td></tr>
+          <tr><td>B20</td><td>Không quảng cáo · Lãi tối thiểu</td><td id="organic-min">—</td></tr>
+          <tr><td>B21</td><td>Không quảng cáo · Lãi tối đa</td><td id="organic-max">—</td></tr>
+        </tbody></table></div>
+        <div class="table-frame"><table><thead><tr><th>Excel</th><th>Kịch bản tính giá</th><th>USD</th></tr></thead><tbody>
+          <tr><td>B16</td><td>Lãi thấp nhất · ROAS cao nhất</td><td id="scenario-b16">—</td></tr>
+          <tr><td>B17</td><td>Lãi thấp nhất · ROAS thấp nhất</td><td id="scenario-b17">—</td></tr>
+          <tr><td>B18</td><td>Lãi cao nhất · ROAS cao nhất</td><td id="scenario-b18">—</td></tr>
+          <tr><td>B19</td><td>Lãi cao nhất · ROAS thấp nhất</td><td id="scenario-b19">—</td></tr>
+          <tr><td>E26</td><td>Giá Base (làm tròn lên)</td><td id="base-detail">—</td></tr>
+          <tr><td>E30</td><td>Giá sau khuyến mãi</td><td id="promo-detail">—</td></tr>
+        </tbody></table></div>
+      </div>
+    </section>
+    <section class="hint"><strong>Định hướng áp dụng hàng loạt:</strong> Pricing Engine đã tách thành hàm tính theo từng sản phẩm và theo danh sách, để sau này lấy Cost của từng item trong Product Library, preview giá và áp dụng vào Seller Queue sau khi xác nhận. Phiên bản này chỉ tính và Copy; <strong>không tự thay đổi Base Price của listing</strong>.</section>
+  </main>
+  <script src="pricing.js"></script>
+</body></html>

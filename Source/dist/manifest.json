@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Temu Listing Manager",
+  "version": "1.3.24",
+  "description": "Scan competitor shop catalogs, filter and select locally, and manage live Seller Mall sync by Temu page data, per-shop listing queues and read-only Category, Price and Stock workflows.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://seller.temu.com/*",
+    "https://temu.com/*",
+    "https://*.temu.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open Temu Listing Manager",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://seller.temu.com/products.html*",
+        "https://seller.temu.com/product-info.html*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'self'"
+  }
+}

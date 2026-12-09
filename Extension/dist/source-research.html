@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Source Search Research — Temu Listing Manager</title><link rel="stylesheet" href="source-research.css"/></head>
+<body>
+<header class="topbar"><div class="brand"><div class="logo">T</div><div><h1>Multi-Source Search <span>Research</span></h1><p>Chức năng nghiên cứu Amazon / Walmart độc lập với Temu & Seller</p></div></div><div class="header-actions"><span id="research-version">v1.3.24</span><button class="button light" id="go-dashboard">← Quay về Dashboard</button></div></header>
+<main class="layout">
+  <section class="panel"><div class="section-head"><div><span class="eyebrow">01 / NGHIÊN CỨU NGUỒN HÀNG</span><h2>Quét sản phẩm theo từ khóa</h2><p>Quét các trang Search qua tab đã đồng bộ, không mở tab mới hoặc tải lại tab đang xem. Nếu trang lỗi, kết quả các trang đã quét vẫn được giữ.</p></div></div>
+    <form id="search-form"><label for="keyword" class="field-label">Từ khóa</label><div class="keyword-row"><input id="keyword" type="search" maxlength="120" placeholder="Campbell's Chunky Soup" autocomplete="off" required/><button class="button primary" type="submit" id="run-search">Quét sản phẩm</button><button class="button light" type="button" id="sync-tabs">Đồng bộ tab</button><button class="button light" type="button" id="stop-search" disabled>Dừng</button></div>
+      <div class="research-page-controls" role="group" aria-label="Thiết lập quét nhiều trang">
+        <label class="page-field" for="page-start"><span>Trang bắt đầu</span><input id="page-start" type="number" min="1" max="60" step="1" value="1" required/></label>
+        <label class="page-field" for="page-count"><span>Số trang</span><input id="page-count" type="number" min="1" max="60" step="1" value="3" required/></label>
+        <label class="page-field" for="page-step"><span>Bước trang</span><input id="page-step" type="number" min="1" max="60" step="1" value="1" required/></label>
+      </div>
+      <div id="page-plan-summary" class="page-plan-summary" aria-live="polite">Quét trang 1, 2, 3 cho mỗi nguồn đã chọn.</div>
+      <div class="marketplaces" role="group" aria-label="Nguồn tìm kiếm">
+        <label class="site-checkbox">
+          <span class="site-heading"><input id="site-amazon" type="checkbox" checked/><strong>Amazon</strong></span>
+          <small>Tìm kiếm trong tab · Price · Bought/tháng · Ratings · bỏ Fresh</small>
+          <span id="amazon-tab" class="site-connection">Đang đồng bộ tab…</span>
+          <span id="amazon-progress" class="site-progress" role="status" aria-live="polite">Chưa quét</span>
+        </label>
+        <label class="site-checkbox">
+          <span class="site-heading"><input id="site-walmart" type="checkbox" checked/><strong>Walmart</strong></span>
+          <small>Tìm kiếm trong tab · Price · Ratings</small>
+          <span id="walmart-tab" class="site-connection">Đang đồng bộ tab…</span>
+          <span id="walmart-progress" class="site-progress" role="status" aria-live="polite">Chưa quét</span>
+        </label>
+        <div class="site-checkbox inactive">
+          <span class="site-heading"><strong>Instacart</strong></span>
+          <small>Coming Soon — chưa hỗ trợ quét</small>
+        </div>
+      </div>
+    </form>
+    <p id="research-message" role="status" aria-live="polite" class="research-message">Mở amazon.com và walmart.com, nhấn Đồng bộ tab rồi nhập từ khóa. Tìm kiếm không điều hướng tab; hãy giữ trang Research mở đến khi quét xong.</p>
+  </section>
+  <section class="panel"><div class="results-head"><div><h2>Kết quả sản phẩm nguồn</h2><p id="results-summary">Chưa có dữ liệu quét.</p></div><div class="results-actions"><label class="filter-field">Hiển thị <select id="filter-source"><option value="all">Tất cả nguồn</option><option value="amazon">Amazon</option><option value="walmart">Walmart</option></select></label><select id="source-sort" class="source-sort-select" aria-label="Sắp xếp sản phẩm Amazon và Walmart" title="Sắp xếp sản phẩm (Bought/tháng chỉ áp dụng Amazon)">
+      <option value="default">Sắp xếp: Thứ tự tìm kiếm</option>
+      <option value="price-asc">Giá: thấp → cao</option>
+      <option value="price-desc">Giá: cao → thấp</option>
+      <option value="ratings-desc">Ratings: nhiều → ít</option>
+      <option value="ratings-asc">Ratings: ít → nhiều</option>
+      <option value="bought-desc">Bought/tháng: nhiều → ít (Amazon)</option>
+      <option value="bought-asc">Bought/tháng: ít → nhiều (Amazon)</option>
+    </select><button class="button light" id="export-csv" type="button">Xuất CSV</button></div></div>
+    <div class="keyword-db-toolbar" aria-label="Thư viện từ khóa đã lưu">
+      <label class="keyword-db-label" for="saved-keywords"><span>Từ khóa trong DB</span><select id="saved-keywords"><option value="">Tất cả từ khóa</option></select></label>
+      <button id="delete-keyword" class="button light" type="button">Xóa từ khóa</button>
+      <span id="keyword-db-status" class="keyword-db-status" role="status" aria-live="polite">Dữ liệu nghiên cứu được lưu riêng theo từ khóa.</span>
+    </div>
+    <div class="table-frame"><table><thead><tr><th>STT</th><th>Sản phẩm</th><th>Giá chính (USD)</th><th>Bought/tháng</th><th>Ratings</th><th>Product ID</th></tr></thead><tbody id="source-product-rows"><tr><td colspan="6" class="empty">Chưa có sản phẩm. Nhập từ khóa rồi bấm Quét sản phẩm.</td></tr></tbody></table></div>
+    <p class="footnote">Giá là giá đang hiển thị trong Search, chưa bao gồm Tax/Shipping và không phải Cost thực tế. Amazon Fresh sẽ bị loại; Coupon, Was Price và Unit Price không được dùng làm giá chính. Kết quả được lưu riêng trong database từ khóa, không ảnh hưởng Product Library Temu.</p>
+  </section>
+</main>
+<script src="source-research.js"></script>
+</body></html>
