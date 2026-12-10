@@ -1,3 +1,5 @@
+> Hieu luc v1.3.26: Day la tai lieu cai dat lich su. Xem README.md de biet cac chuc nang hien tai (khong con Chinh sua danh muc va Cap nhat ton kho).
+
 # Hướng dẫn nâng cấp Temu Listing Manager v1.3.17
 
 ## Cập nhật giá Inactive

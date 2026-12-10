@@ -15,6 +15,34 @@
 .products-table th:nth-child(8){width:114px}
 .products-table .product-cell{min-width:0}
 .products-table .sold{white-space:nowrap}
+/* Polished Library rows: scoped to this table only, never the Seller workspace. */
+.products-table{background:#fff}
+.products-table thead th{padding:15px 12px;background:#f7f9fd;color:#8191a8;letter-spacing:.45px;border-bottom-color:#e5ebf4;line-height:1.35}
+.products-table tbody td{padding:15px 12px;border-bottom:1px solid #edf1f7;transition:background-color .15s ease}
+.products-table .library-item-row:hover td{background:#f8fbff}
+.products-table .library-item-row.is-selected td{background:#f1f7ff}
+.products-table .library-item-row.is-selected:hover td{background:#eaf3ff}
+.products-table .library-item-row.is-submitted .pill.used{border-color:#cae9d9}
+.products-table .library-product-column{padding:14px 12px}
+.products-table .product-cell{align-items:center;gap:15px}
+.products-table .thumb{width:78px;height:78px;flex:0 0 78px;object-fit:contain;border-radius:12px;border:1px solid #e4eaf3;background:#fff;box-shadow:0 2px 8px rgba(24,52,95,.06)}
+.products-table .product-copy{gap:7px}
+.products-table .product-title{max-width:none;font-size:12.5px;line-height:1.45;font-weight:750;color:#253b5e;letter-spacing:-.08px}
+.products-table .product-title:hover{color:#155ac1}
+.library-product-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:#8998ac;font-size:11px;line-height:1.4}
+.library-product-meta .library-shop-name{color:#536984;font-weight:650;overflow-wrap:anywhere}
+.library-product-meta .product-id{color:#8b9ab0;font-size:11px;overflow-wrap:anywhere}
+.library-meta-separator{color:#bdc8d6}
+.library-product-tools{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-height:23px}
+.products-table td.sold,.products-table td.price,.products-table td.rank{font-variant-numeric:tabular-nums}
+.products-table td.price{color:#284467;font-size:12.5px}
+.products-table td.rank{color:#526a8b}
+.products-table .pill{border:1px solid #dae5f9;padding:6px 9px;white-space:nowrap;font-size:10.5px}
+.products-table .pill.used{border-color:#cae9d9}
+.products-table .base-input-wrap{border-radius:9px;background:#f9fbff;max-width:137px}
+.products-table .base-input-wrap:focus-within{background:#fff}
+.products-table .base-price-meta{margin-top:6px}
+.products-table .base-origin{font-size:10px}
 
 /* Per-Seller-Mall duplicate scope; independent of competitor shop filter. */
 .seller-mall-controls{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin:-4px 0 16px;padding:14px;background:#f7faff;border:1px solid #e3ebf7;border-radius:10px}
@@ -90,7 +118,7 @@
 .seller-session-row .button{white-space:nowrap;align-self:end}
 #seller-tab-note{margin:6px 0 14px;line-height:1.5}
 @media(max-width:520px){.seller-session-row{align-items:stretch;flex-direction:column}.seller-session-row .button{align-self:stretch}}
-.seller-operation-buttons{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:13px 0}
+.seller-operation-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:13px 0}
 .operation-button{height:auto;min-height:66px;padding:12px;display:flex;flex-direction:column;gap:4px;align-items:flex-start;justify-content:center;background:#fff;color:#254e89;border:1px solid #cbdcf4;text-align:left}
 .operation-button span{font-size:13px;font-weight:750}.operation-button small{font-size:11px;color:#788ca5}
 .operation-button:hover{background:#eef4ff;border-color:#699de9}.operation-button.current{border-color:#2368d8;background:#eaf2ff;box-shadow:inset 0 0 0 1px #2368d8}
@@ -118,15 +146,6 @@
 
 /* Category readiness is read-only and based on confirmed Initial Listing
    receipts, current Seller state and exact normalized title matching. */
-.ops-category-filter{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 13px;padding:9px 11px;border:1px solid #dce7f7;border-radius:8px;background:#f2f7ff}
-.ops-category-filter[hidden]{display:none}
-.ops-category-filter label{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#315c92;white-space:nowrap;cursor:pointer}
-.ops-category-filter span{color:#7488a2;font-size:11px;line-height:1.4}
-.ops-category-gate{display:inline-block;margin-top:5px;padding:3px 6px;border-radius:5px;font-size:10px;font-weight:700;line-height:1.4}
-.ops-category-gate.ready{color:#187549;background:#e6f7ec}
-.ops-category-gate.waiting{color:#98650d;background:#fff4d9}
-.ops-category-gate.verify{color:#905414;background:#ffefdb}
-.ops-category-gate.not-listed{color:#6f7f95;background:#eff2f7}
 
 /* Seller Workspace: sync shop from the selected live Products tab. */
 .seller-tab-note{font-size:11px;color:#6a7f99;margin:3px 0 8px;line-height:1.3}

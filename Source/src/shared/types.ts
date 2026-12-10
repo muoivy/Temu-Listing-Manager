@@ -12,6 +12,11 @@ export interface SourceProduct {
   rank:number; sold:number; soldText:string; title:string; imageUrl:string;
   /** Visible [data-type="price"] > span amount; absent for pre-v0.1.5 scans. */
   price?:number|null; priceText?:string;
+  /** Full, ordered Temu product gallery (original URLs, not thumbnails). */
+  imageUrls?:string[];
+  /** Operator-owned image choices. Excluded photos remain recoverable in imageUrls. */
+  imageSelection?:{includedUrls:string[];mainUrl:string;updatedAt:string};
+  captureMethod?:'product-detail';capturedAt?:string;
   /** Last research scan that updated this product; All items rank is page order, not bestseller rank. */
   scanMode?:SortMode;
   productUrl:string; scannedAt:string; usedAt?:string; targetGoodsId?:string;
@@ -22,7 +27,7 @@ export interface ListingHistoryRecord {
   /** UNIQUE (Seller Mall ID, competitor Source Goods ID). */
   key:string; sellerMallId:string; sourceGoodsId:string; sourceKey:string;
   targetGoodsId:string; submittedAt:string; legacyImported?:boolean;
-  /** Frozen at confirmed Submit for future Category approval cross-checks. */
+  /** Frozen confirmed Seller title used for price mapping and receipt verification. */
   submittedTitle?:string;
 }
 export interface ScanSession {
@@ -119,7 +124,8 @@ export type DashboardCommand =
   | {type:'SET_TIMING';timing:TimingSettings}
   | {type:'EXPORT_BACKUP'} | {type:'EXPORT_LOG'}
   | {type:'SET_SUGGESTED_BASE';sourceKey:string;basePrice:number|null}
-  | {type:'DELETE_LIBRARY_PRODUCTS';sourceKeys:string[]};
+  | {type:'DELETE_LIBRARY_PRODUCTS';sourceKeys:string[]}
+  | {type:'SAVE_IMAGE_SELECTION';sourceKey:string;includedUrls:string[];mainUrl:string};
 export interface DashboardRequest {channel:'top-sales-manager/dashboard';command:DashboardCommand;}
 export interface DashboardResponse {
   ok:boolean;

@@ -40,7 +40,7 @@ export function sortLibraryProducts(products: SourceProduct[],sort: LibrarySort)
       case 'sold_asc':return a.sold-b.sold || shopOrder(a,b);
       case 'price_asc':return (validPrice(a)??Infinity)-(validPrice(b)??Infinity) || shopOrder(a,b);
       case 'price_desc':return (validPrice(b)??-Infinity)-(validPrice(a)??-Infinity) || shopOrder(a,b);
-      case 'recent':return (Date.parse(b.scannedAt)||0)-(Date.parse(a.scannedAt)||0) || shopOrder(a,b);
+      case 'recent':return (Date.parse(b.capturedAt??b.scannedAt)||0)-(Date.parse(a.capturedAt??a.scannedAt)||0) || shopOrder(a,b);
       case 'shop_order':default:return shopOrder(a,b);
     }
   });

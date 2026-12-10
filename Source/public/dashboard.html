@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Temu Listing Manager</title><link rel="stylesheet" href="dashboard.css"/></head>
+<html lang="vi"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Temu Listing Manager</title><link rel="stylesheet" href="dashboard.css"/><link rel="stylesheet" href="gallery-manager.css"/></head>
 <body>
-<header class="topbar"><div class="brand"><div class="logo">T</div><div><h1>Temu Listing <span>Manager</span></h1><p>Nghiên cứu đối thủ và tự động đăng sản phẩm lên Seller</p></div></div><div class="topbar-actions"><span id="version">v1.3.24</span><button id="open-pricing" class="button primary">Bảng tính giá</button><button id="refresh" class="button light">Làm mới</button><button id="backup" class="button light">Sao lưu JSON</button></div></header>
+<header class="topbar"><div class="brand"><div class="logo">T</div><div><h1>Temu Listing <span>Manager</span></h1><p>Nghiên cứu đối thủ và tự động đăng sản phẩm lên Seller</p></div></div><div class="topbar-actions"><span id="version">v1.3.27</span><button id="open-pricing" class="button primary">Bảng tính giá</button><button id="refresh" class="button light">Làm mới</button><button id="backup" class="button light">Sao lưu JSON</button></div></header>
 <main class="layout">
   <section class="intro"><div><h2>Nghiên cứu · Chọn sản phẩm · Đăng bán</h2><p>Nghiên cứu sản phẩm và quản lý đăng bán ngay trên một tab Chrome, không cần ánh xạ Goods ID thủ công.</p></div><div id="banner" class="banner">Mở shop đối thủ, quét toàn bộ sản phẩm rồi lọc theo lượt bán, giá.</div></section>
   <div class="stats"><article class="stat"><div>Sản phẩm đã lưu</div><strong id="stat-products">0</strong></article><article class="stat"><div>Đã chọn để đăng</div><strong id="stat-selected">0</strong></article><article class="stat"><div>Sản phẩm Seller đủ điều kiện</div><strong id="stat-eligible">0</strong></article><article class="stat"><div>Đã Submit trong đợt hiện tại</div><strong id="stat-submitted">0</strong></article></div>
@@ -16,12 +16,12 @@
   <section class="panel" id="library-section"><div class="section-title"><div><span class="eyebrow">02 / LỰA CHỌN</span><h3>Thư viện sản phẩm</h3><p>Chọn sản phẩm để đăng vào shop Seller đang kết nối. Các sản phẩm đã Submit chỉ bị khóa trong chính shop đó.</p></div><div class="select-count" id="selection-badge">Đã chọn 0</div></div>
     <div class="filters" id="product-filters">
       <div class="filter-row filter-primary">
-        <label class="field"><span>Shop đối thủ</span><select id="shop-filter"><option value="">Tất cả shop đã quét</option></select></label>
+        <label class="field"><span>Shop đối thủ</span><select id="shop-filter"><option value="">Tất cả shop đã lưu</option></select></label>
         <label class="field flex"><span>Tìm sản phẩm</span><input id="search-products" type="search" placeholder="Tên sản phẩm, Goods ID hoặc tên shop"/></label>
         <label class="field"><span>Sắp xếp</span><select id="sort-products">
           <option value="sold_desc">Bán nhiều đến ít</option><option value="sold_asc">Bán ít đến nhiều</option>
           <option value="shop_order">Thứ tự hiển thị trên shop</option><option value="price_asc">Giá thấp đến cao</option>
-          <option value="price_desc">Giá cao đến thấp</option><option value="recent">Mới quét gần đây</option>
+          <option value="price_desc">Giá cao đến thấp</option><option value="recent">Mới thu thập gần đây</option>
         </select></label>
       </div>
       <div class="filter-row filter-secondary">
@@ -37,11 +37,11 @@
     </div>
     <div class="library-management"><span class="small-description" id="library-selection-hint">Chế độ đăng bán: tích chọn sản phẩm để đăng. Muốn xóa sản phẩm đã quét, bấm Xóa sản phẩm.</span><div class="library-management-buttons"><button id="delete-mode" class="button danger-outline">Xóa sản phẩm</button><button id="delete-selected" class="button danger-filled" hidden disabled>Xóa mục đã chọn (0)</button></div></div>
     <div class="subtext seller-library-status" id="library-mall-status">Trạng thái đăng bán theo Mall ID của shop Seller hiện tại.</div></div>
-    <div class="table-frame"><table class="products-table"><thead><tr><th class="col-check"><input type="checkbox" id="select-visible" title="Chọn sản phẩm trong trang này (tối đa 25)"/></th><th>Sản phẩm / link Temu</th><th>Đã bán</th><th>Giá đối thủ</th><th>Giá Base đề xuất</th><th title="Thứ tự sản phẩm trong lần quét gần nhất">Xếp hạng / Thứ tự</th><th>Trạng thái thư viện</th></tr></thead><tbody id="product-rows"><tr><td colspan="7" class="empty">Quét shop Temu để hiển thị sản phẩm.</td></tr></tbody></table></div><div class="library-pagination"><span id="list-count" class="footnote">Chưa có sản phẩm.</span><nav class="pagination-actions" aria-label="Phân trang thư viện sản phẩm"><button id="library-prev" class="button light">Trang trước</button><div id="library-page-numbers" class="page-numbers"></div><button id="library-next" class="button light">Trang sau</button><span id="library-page-status" class="page-status">Trang 1 / 1 · 25 sản phẩm/trang</span></nav></div><div class="footnote base-price-note" id="competitor-formula-note">Giá Base tự tính dùng thiết lập đã lưu trong Bảng tính giá. Khi chưa có thiết lập: Base trước promotion = (Giá đối thủ − 3 USD phí dự kiến) ÷ (1 − 15% promotion shop mình). Giá nhập tay được giữ nguyên và chưa gửi đến Seller Editor.</div>
+    <div class="table-frame"><table class="products-table"><thead><tr><th class="col-check"><input type="checkbox" id="select-visible" title="Chọn sản phẩm trong trang này (tối đa 25)"/></th><th>Sản phẩm / link Temu</th><th>Đã bán</th><th>Giá đối thủ</th><th>Giá Base đề xuất</th><th title="Thứ tự sản phẩm trong lần quét gần nhất">Xếp hạng / Thứ tự</th><th>Trạng thái thư viện</th></tr></thead><tbody id="product-rows"><tr><td colspan="7" class="empty">Quét shop hoặc Get từng sản phẩm từ trang chi tiết Temu.</td></tr></tbody></table></div><div class="library-pagination"><span id="list-count" class="footnote">Chưa có sản phẩm.</span><nav class="pagination-actions" aria-label="Phân trang thư viện sản phẩm"><button id="library-prev" class="button light">Trang trước</button><div id="library-page-numbers" class="page-numbers"></div><button id="library-next" class="button light">Trang sau</button><span id="library-page-status" class="page-status">Trang 1 / 1 · 25 sản phẩm/trang</span></nav></div><div class="footnote base-price-note" id="competitor-formula-note">Giá Base tự tính dùng thiết lập đã lưu trong Bảng tính giá. Khi chưa có thiết lập: Base trước promotion = (Giá đối thủ − 3 USD phí dự kiến) ÷ (1 − 15% promotion shop mình). Giá nhập tay được giữ nguyên và chưa gửi đến Seller Editor.</div>
   </section>
-  <section class="panel" id="listing-section"><div class="section-title"><div><span class="eyebrow">03 / ĐĂNG BÁN</span><h3>Quản lý sản phẩm &amp; Đăng bán</h3><p>Tự nhận diện shop từ tab Seller Products. <strong>Chỉnh sửa sản phẩm</strong> dùng tab <strong>Incomplete</strong>; <strong>Cập nhật giá</strong> dùng Base đề xuất tại tab <strong>Inactive</strong>; <strong>Tồn kho</strong> hiện chỉ đọc.</p></div></div>
+  <section class="panel" id="listing-section"><div class="section-title"><div><span class="eyebrow">03 / ĐĂNG BÁN</span><h3>Quản lý sản phẩm &amp; Đăng bán</h3><p>Tự nhận diện shop từ tab Seller Products. Chỉnh sửa sản phẩm tại <strong>Incomplete/Inactive</strong>; Cập nhật giá tại <strong>Inactive</strong>.</p></div></div>
     <div class="seller-ops-panel" id="seller-operations">
-      <div class="seller-ops-head"><strong>Quản lý Seller · Khu vực làm việc</strong><span class="ops-phase">Chỉnh sửa sản phẩm &amp; Giá có hàng đợi · Danh mục/Tồn kho chỉ đọc</span></div>
+      <div class="seller-ops-head"><strong>Quản lý Seller · Khu vực làm việc</strong><span class="ops-phase">Chỉnh sửa sản phẩm &amp; Cập nhật giá có hàng đợi</span></div>
       <div class="seller-session-row" aria-label="Shop Seller hiện tại">
         <div class="seller-session-info">
           <span class="seller-session-label">Shop hiện tại</span>
@@ -51,11 +51,9 @@
       </div>
       <div id="seller-tab-note" class="seller-tab-note" role="status">Đang chờ tab Seller Products.</div>
       <div class="seller-operation-buttons" role="group" aria-label="Chức năng quản lý và đăng bán Seller">
-        <button id="ops-initial" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm</span><small>Quét &amp; Hàng đợi · Incomplete</small></button>
-        <button id="ops-inactive-edit" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm · Inactive</span><small>Quét &amp; Hàng đợi · Inactive</small></button>
-        <button id="ops-category" class="button operation-button" type="button" aria-pressed="false"><span>Chỉnh sửa danh mục</span><small>Chỉ đọc · Incomplete</small></button>
-        <button id="ops-price" class="button operation-button" type="button" aria-pressed="false"><span>Cập nhật giá</span><small>Quét &amp; cập nhật · Inactive</small></button>
-        <button id="ops-stock" class="button operation-button" type="button" aria-pressed="false"><span>Cập nhật tồn kho</span><small>Chỉ đọc · Inactive</small></button>
+        <button id="ops-initial" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm (tab Incomplete)</span><small>Quét &amp; hàng đợi</small></button>
+        <button id="ops-inactive-edit" class="button operation-button" type="button" aria-pressed="false" aria-controls="initial-listing-workspace"><span>Chỉnh sửa sản phẩm (tab Inactive)</span><small>Quét &amp; hàng đợi</small></button>
+        <button id="ops-price" class="button operation-button" type="button" aria-pressed="false"><span>Chỉnh sửa giá (tab Inactive)</span><small>Quét &amp; cập nhật</small></button>
       </div>
       <div class="seller-ops-status" id="seller-ops-status" aria-live="polite">Mở Seller Products rồi chọn chức năng.</div>
       <div id="initial-listing-workspace" class="initial-listing-workspace" hidden>
@@ -103,4 +101,9 @@
     </div>
   </section>
   <section class="hint">Chỉ thao tác trên các listing bạn quản lý. Xác minh thông tin sản phẩm, quyền sử dụng nội dung/hình ảnh và quy định Temu trước khi sửa. Submit thành công không đồng nghĩa Temu đã duyệt hoặc công khai sản phẩm.</section>
-</main><script src="dashboard.js"></script></body></html>
+</main><div id="image-gallery-modal" class="gallery-modal" role="dialog" aria-modal="true" aria-label="Quản lý hình ảnh sản phẩm" hidden>
+  <div class="gallery-panel"><div class="gallery-header"><div><h3>Hình ảnh sản phẩm</h3><p id="image-gallery-title" class="gallery-product-title"></p><span class="gallery-note">🗑 Loại ảnh khỏi bộ Listing · ↶ Khôi phục · Chọn Main Image. Ảnh gốc vẫn được lưu.</span></div><button id="image-gallery-close" type="button" aria-label="Đóng">✕</button></div>
+    <div id="image-gallery-grid" class="gallery-grid"></div><div class="gallery-footer"><strong id="image-gallery-info">0 ảnh</strong><div class="gallery-footer-actions"><button id="image-gallery-restore" type="button">Khôi phục tất cả</button><button id="image-gallery-cancel" type="button">Đóng</button><button id="image-gallery-save" class="primary" type="button">Lưu bộ ảnh</button></div></div><div id="image-gallery-status" class="gallery-status" role="status" aria-live="polite"></div>
+  </div>
+</div>
+<script src="dashboard.js"></script></body></html>

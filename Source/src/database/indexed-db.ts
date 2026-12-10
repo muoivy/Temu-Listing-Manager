@@ -3,6 +3,7 @@ import {AppError} from '../shared/errors';
 import type {SourceProduct,ScanSession,BatchRecord,ListingHistoryRecord} from '../shared/types';
 import {listingHistoryKey,type ListingReceiptInput,requireSellerMallId} from '../listings/history';
 import {validateBaseOverride} from '../pricing/competitor';
+import {mergeProduct,withImageSelection} from './product-merge';
 const PRODUCTS='products',SESSIONS='scanSessions',BATCHES='batches',LISTINGS='listingHistory';
 let connection:Promise<IDBDatabase>|undefined;
 let activeDatabase:IDBDatabase|undefined;
@@ -119,10 +120,34 @@ export async function saveScan(session:ScanSession,products:SourceProduct[]):Pro
   // Queued Get requests are resolved before writes, preserving any success receipt.
   const previous=await Promise.all(products.map(p=>req(store.get(p.key) as IDBRequest<SourceProduct|undefined>)));
   for(let i=0;i<products.length;i++){
-    const p=products[i]!,old=previous[i];store.put({...p,usedAt:old?.usedAt,targetGoodsId:old?.targetGoodsId,pricing:old?.pricing});
+    const p=products[i]!,old=previous[i];store.put(mergeProduct(old,p));
   }
   tx.objectStore(SESSIONS).put(session);await done;
 }
+
+/** Save one product from its detail page into the SAME products store as shop scans.
+ * The single read/write transaction prevents a capture/scan race overwriting
+ * image choices, manual Base or Submit metadata. */
+export async function saveCapturedProduct(product:SourceProduct):Promise<'added'|'updated'> {
+  const tx=await beginTransaction(PRODUCTS,'readwrite');const done=finished(tx);void done.catch(()=>undefined);
+  const store=tx.objectStore(PRODUCTS);
+  const existing=await req(store.get(product.key) as IDBRequest<SourceProduct|undefined>);
+  store.put(mergeProduct(existing,product));await done;
+  return existing?'updated':'added';
+}
+export async function saveImageSelection(sourceKey:string,includedUrls:string[],mainUrl:string):Promise<void> {
+  if(typeof sourceKey!=='string'||sourceKey.length>150||!/^\d{1,40}:\d{1,40}$/.test(sourceKey))
+    throw new AppError('SOURCE_KEY_INVALID','Khóa sản phẩm không hợp lệ.');
+  const tx=await beginTransaction(PRODUCTS,'readwrite');const done=finished(tx);void done.catch(()=>undefined);
+  const store=tx.objectStore(PRODUCTS);
+  const existing=await req(store.get(sourceKey) as IDBRequest<SourceProduct|undefined>);
+  if(!existing)throw new AppError('SOURCE_MISSING','Sản phẩm không còn trong Thư viện.');
+  let updated:SourceProduct;
+  try {updated=withImageSelection(existing,includedUrls,mainUrl,new Date().toISOString());}
+  catch(error){throw new AppError('GALLERY_SELECTION_INVALID',error instanceof Error?error.message:'Bộ ảnh không hợp lệ.');}
+  store.put(updated);await done;
+}
+
 export async function productsAll():Promise<SourceProduct[]> {
   const tx=await beginTransaction(PRODUCTS,'readonly');const items=await req(tx.objectStore(PRODUCTS).getAll() as IDBRequest<SourceProduct[]>);
   return items.sort((a,b)=>b.scannedAt.localeCompare(a.scannedAt)||a.mallId.localeCompare(b.mallId)||a.rank-b.rank);

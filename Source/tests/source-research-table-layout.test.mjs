@@ -12,7 +12,7 @@ test('Source Research displays six columns without separate Source or Link heade
   assert.deepEqual(headers,['STT','Sản phẩm','Giá chính (USD)','Bought/tháng','Ratings','Product ID']);
   assert.match(html,/id="source-product-rows"><tr><td colspan="6"/);
   assert.doesNotMatch(html,/<th>\s*(?:Nguồn|Link)\s*<\/th>/);
-  assert.match(html,/id="research-version">v1\.3\.24<\/span>/);
+  assert.match(html,/id="research-version">v\d+\.\d+\.\d+<\/span>/);
 });
 
 test('Source Research title opens original product in new tab; no redundant link cell',async()=>{

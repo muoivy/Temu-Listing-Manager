@@ -1,14 +1,14 @@
 import {QueueEngine} from './engine';
 import {PriceUpdateService} from './price-update-service';
 import {openSellerProductsTabs,readSellerOperations} from './seller-operations';
-import {annotateSellerCategoryReadiness} from '../seller/category-readiness';
 import {sellerTabsWithLiveMall,requireSellerShopTab,replacementSellerTab,sellerTabIsClosed} from './seller-mall-sync';
 import {chooseSellerTab} from '../seller/tab-choice';
 import {checkScanPage} from '../seller/scan-policy';
 import {chromeDependencies} from './chrome-gateway';
 import {exportLog} from './log';
 import {normalizeScan,isTemuShopUrl,validateSelectionOrder} from '../database/models';
-import {saveScan,productsAll,scanSessions,addBatch,saveListingHistory,listingsForMall,exportBackup,saveSuggestedBaseOverride,deleteLibraryProducts,databaseConnectionRevision} from '../database/indexed-db';
+import {saveScan,saveCapturedProduct,saveImageSelection,productsAll,scanSessions,addBatch,saveListingHistory,listingsForMall,exportBackup,saveSuggestedBaseOverride,deleteLibraryProducts,databaseConnectionRevision} from '../database/indexed-db';
+import {normalizeProductCapture,isTemuDetailPage,type CapturedPageFields} from '../product-capture/model';
 import {assertLibraryDeleteAvailable,validLibraryDeleteKeys} from '../library/deletion';
 import {confirmedReceiptInputs,legacyReceiptInputs,requireSellerMallId,submittedSourceIds} from '../listings/history';
 import {DEFAULT_SELLER_MALL_ID} from '../shared/config';
@@ -261,9 +261,10 @@ async function route(command:DashboardCommand):Promise<DashboardResponse> {
     case 'SELLER_OP_SCAN': {
       const state=await engine.snapshot();
       if(['Running','Pausing'].includes(state.status))throw new AppError('LISTING_RUN_ACTIVE','Pause the Initial Listing Queue before scanning Seller Operations in a Seller tab.');
-      // Only confirmed Initial Listing receipts may nominate Category candidates.
-      // Do not classify bait/pre-edit Seller rows by their status or green price alone.
-      if(command.operation==='category'||command.operation==='price')await reconcileProductReceipts();
+      // Confirmed receipt mapping is required for Price Update. Reject removed
+      // operations before scanning so stale clients cannot invoke them.
+      if(command.operation!=='price')throw new AppError('SELLER_OPERATION_INVALID','Only Base Price Update is supported.');
+      await reconcileProductReceipts();
       // A closed Products tab is replaceable. Restart the read from page 1
       // on another tab with a verified identical Mall; NEVER merge partial rows.
       let active={...command};
@@ -283,10 +284,7 @@ async function route(command:DashboardCommand):Promise<DashboardResponse> {
         }
       }
       if(!snapshot)throw new AppError('SELLER_READ_INVALID','Không nhận được danh sách Seller hợp lệ.');
-      if(command.operation==='price')return {ok:true,sellerOperations:snapshot,priceUpdate:await priceUpdates.prepare(snapshot)};
-      if(command.operation!=='category')return {ok:true,sellerOperations:snapshot};
-      const [receipts,sourceProducts]=await Promise.all([listingsForMall(snapshot.sellerMallId),productsAll()]);
-      return {ok:true,sellerOperations:annotateSellerCategoryReadiness(snapshot,receipts,sourceProducts)};
+      return {ok:true,sellerOperations:snapshot,priceUpdate:await priceUpdates.prepare(snapshot)};
     }
     case 'SCAN_SHOP':return scanShop(command.tabId);
     case 'STOP_SCAN':return stopScan(command.tabId);
@@ -330,6 +328,7 @@ async function route(command:DashboardCommand):Promise<DashboardResponse> {
     case 'SET_TIMING':return {ok:true,state:await engine.command({type:'SET_TIMING',timing:command.timing})};
     case 'DELETE_LIBRARY_PRODUCTS':return removeLibraryProducts(command.sourceKeys);
     case 'SET_SUGGESTED_BASE':await saveSuggestedBaseOverride(command.sourceKey,command.basePrice);return {ok:true,note:'Suggested Base saved.'};
+    case 'SAVE_IMAGE_SELECTION':await saveImageSelection(command.sourceKey,command.includedUrls,command.mainUrl);return {ok:true,note:'Đã lưu lựa chọn ảnh.'};
     case 'EXPORT_BACKUP':{
       const backup=JSON.parse(await exportBackup()) as Record<string,unknown>;
       backup.priceUpdate=await priceUpdates.engine.snapshot();
@@ -370,6 +369,17 @@ async function handleScanProgress(tabId:number,count:unknown,clicks:unknown):Pro
     message:`All Items: ${items} items read · See more ${seeMoreClicks} times. Scan continues...`});
   return {ok:true};
 }
+/** Only detail tabs show Get Product; elsewhere the original icon still opens Dashboard. */
+async function syncCapturePopup(tabId:number,url:string|undefined):Promise<void> {
+  try {await chrome.action.setPopup({tabId,popup:url&&isTemuDetailPage(url)?'product-capture.html':''});}
+  catch {/* The tab may have closed during navigation. */}
+}
+chrome.tabs.onActivated.addListener(({tabId})=>{void chrome.tabs.get(tabId).then(tab=>syncCapturePopup(tabId,tab.url),()=>undefined);});
+chrome.tabs.onUpdated.addListener((tabId,changes,tab)=>{
+  if(changes.url!==undefined || changes.status==='complete')void syncCapturePopup(tabId,tab.url);
+});
+chrome.runtime.onStartup.addListener(()=>{void chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>t.id!==undefined).map(t=>syncCapturePopup(t.id!,t.url))),()=>undefined);});
+void chrome.tabs.query({}).then(tabs=>Promise.all(tabs.filter(t=>t.id!==undefined).map(t=>syncCapturePopup(t.id!,t.url))),()=>undefined);
 chrome.action.onClicked.addListener(()=>{void (async()=>{
   const url=chrome.runtime.getURL('dashboard.html');const existing=await chrome.tabs.query({url});
   const tab=existing.find(t=>t.id!==undefined);
@@ -378,10 +388,23 @@ chrome.action.onClicked.addListener(()=>{void (async()=>{
 })().catch(()=>undefined);});
 chrome.runtime.onMessage.addListener((message:unknown,sender,sendResponse)=>{
   if(!message||typeof message!=='object'||sender.id!==chrome.runtime.id||!('channel' in message)&&!('type' in message))return false;
+  if((message as {channel?:string}).channel==='top-sales-manager/product-capture') {
+    if(sender.url!==chrome.runtime.getURL('product-capture.html'))return false;
+    const data=message as {type?:string;tabId?:number;fields?:CapturedPageFields};
+    if(data.type!=='SAVE_CAPTURE'||!Number.isSafeInteger(data.tabId)||!data.fields)return false;
+    void serialize(async()=>{
+      const tab=await chrome.tabs.get(data.tabId!);
+      if(!tab.url||!isTemuDetailPage(tab.url))throw new AppError('CAPTURE_TAB_INVALID','Tab sản phẩm không còn mở trên Temu.');
+      const product=normalizeProductCapture(data.fields!,tab.url);
+      const result=await saveCapturedProduct(product);
+      return {ok:true,result};
+    }).then(sendResponse,error=>sendResponse({ok:false,error:toIssue(error)}));
+    return true;
+  }
   if((message as {channel?:string}).channel==='top-sales-manager/dashboard') {
     if(sender.url!==chrome.runtime.getURL('dashboard.html')||!sender.tab)return false;
     const request=message as DashboardRequest;
-    const valid=['PRICE_UPDATE_STATE','PRICE_UPDATE_START','PRICE_UPDATE_PAUSE','PRICE_UPDATE_RESUME','PRICE_UPDATE_RETRY','PRICE_UPDATE_CHECK','PRICE_UPDATE_RESET','OVERVIEW','SHOP_TABS','SELLER_OP_TABS','SELLER_OP_SCAN','SCAN_SHOP','STOP_SCAN','SCAN_SELLER','CREATE_AND_START','PAUSE','RESUME','RETRY','CHECK_RESULT','RESET_QUEUE','SET_TIMING','EXPORT_BACKUP','EXPORT_LOG','SET_SUGGESTED_BASE','DELETE_LIBRARY_PRODUCTS'];
+    const valid=['PRICE_UPDATE_STATE','PRICE_UPDATE_START','PRICE_UPDATE_PAUSE','PRICE_UPDATE_RESUME','PRICE_UPDATE_RETRY','PRICE_UPDATE_CHECK','PRICE_UPDATE_RESET','OVERVIEW','SHOP_TABS','SELLER_OP_TABS','SELLER_OP_SCAN','SCAN_SHOP','STOP_SCAN','SCAN_SELLER','CREATE_AND_START','PAUSE','RESUME','RETRY','CHECK_RESULT','RESET_QUEUE','SET_TIMING','EXPORT_BACKUP','EXPORT_LOG','SET_SUGGESTED_BASE','SAVE_IMAGE_SELECTION','DELETE_LIBRARY_PRODUCTS'];
     if(!request.command||!valid.includes(request.command.type))return false;
     void serialize(()=>route(request.command)).then(sendResponse,error=>sendResponse({ok:false,error:toIssue(error)} satisfies DashboardResponse));return true;
   }

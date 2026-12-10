@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const read=file=>fs.readFileSync(path.join(root,file),'utf8');
+test('Get Product popup has an actual button, scoped to detail tabs; unrelated icon clicks retain Dashboard behavior',()=>{
+  const manifest=JSON.parse(read('public/manifest.json'));
+  assert.equal(manifest.action.default_popup,undefined);
+  const background=read('src/background/index.ts');
+  assert.match(background,/chrome\.action\.setPopup\(/);
+  assert.match(background,/isTemuDetailPage\(url\)/);
+  assert.match(background,/chrome\.action\.onClicked\.addListener/);
+  const page=read('public/product-capture.html');
+  assert.match(page,/id="get-product"/);
+  assert.match(page,/id="open-dashboard"/);
+  const popup=read('src/popup/index.ts');
+  assert.match(popup,/world:'MAIN',func:extractCurrentTemuProduct/);
+  assert.match(popup,/type:'SAVE_CAPTURE'/);
+});
+test('Product Library gallery uses its existing product records and saves the selection, without creating another queue',()=>{
+  const dashboard=read('src/dashboard/index.ts');
+  const gallery=read('src/dashboard/gallery-manager.ts');
+  assert.match(dashboard,/galleryManager\?\.open\(p\)/);
+  assert.match(dashboard,/type:'SAVE_IMAGE_SELECTION'/);
+  assert.match(gallery,/selectedGalleryForProduct/);
+  assert.match(gallery,/await save\(product\.key,urls,main\)/);
+  assert.match(gallery,/main/);
+  const db=read('src/database/indexed-db.ts');
+  assert.match(db,/const PRODUCTS='products'/);
+  assert.match(db,/saveCapturedProduct/);
+  assert.match(db,/saveImageSelection/);
+  assert.doesNotMatch(db,/deleteDatabase\(/);
+});

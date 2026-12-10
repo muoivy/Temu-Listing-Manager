@@ -1,3 +1,5 @@
+> **Historical reference:** This document captures architecture decisions from prior releases. For the current v1.3.26 product behavior, see `README.md` and `docs/SELLER_SHOP_WORKSPACE.md`. The old Category Correction and Stock Update modes were removed in v1.3.26; mentions below document past releases only.
+
 # Current architecture — v1.2.4 stable baseline
 
 This document describes **what exists now** including the v1.2.3 live Mall-synced read-only Seller Operations and workflow-stage filters. See `docs/SELLER_SHOP_WORKSPACE.md` for the current Mall auto-sync identity and safety model. Future write queues are only plans.

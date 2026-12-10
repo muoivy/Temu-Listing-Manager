@@ -1,8 +1,8 @@
-import type {SellerOperation,SellerOperationSnapshot} from '../seller/operations';
+import type {SellerOperationSnapshot} from '../seller/operations';
 import {sellerWorkflowStage,SELLER_WORKFLOW_LABELS,SELLER_WORKFLOW_OPTIONS,filterSellerWorkflow,workflowCounts} from '../seller/operations-workflow';
 import type {AppState,SourceProduct,DashboardRequest,DashboardResponse,DashboardCommand,SellerTarget} from '../shared/types';
 import {STEP_LABELS} from '../shared/config';
-import {QUEUE_STATE_VI,ITEM_STATE_VI,SCAN_STATE_VI,issueVi,categoryReasonVi,noticeVi} from '../shared/ui-vi';
+import {QUEUE_STATE_VI,ITEM_STATE_VI,SCAN_STATE_VI,issueVi,noticeVi} from '../shared/ui-vi';
 import {imageOriginPattern} from '../assets/paths';
 import {basePriceForLibraryProduct,validateBaseOverride,validateCompetitorPricingSettings,COMPETITOR_PRICING_SETTINGS_KEY,DEFAULT_COMPETITOR_PRICING} from '../pricing/competitor';
 import type {CompetitorPricingAssumptions} from '../pricing/competitor';
@@ -11,6 +11,8 @@ import {LIBRARY_PAGE_SIZE,paginate,pageNumbers} from './pagination';
 import {chooseSellerProductsTab} from './seller-session-selection';
 import {initialTargetPreviewRows,filterInitialTargetRows} from './initial-target-preview';
 import {initialQueueOverlayByGoodsId} from './initial-queue-overlay';
+import {attachGalleryManager} from './gallery-manager';
+import {galleryForProduct,selectedGalleryForProduct} from '../database/product-merge';
 import {DEFAULT_LIBRARY_FILTERS,filterLibraryProducts,sortLibraryProducts,readOptionalNumber,type LibraryFilters,type LibrarySort,type SoldFilter,type ListingFilter} from '../library/filter-sort';
 
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -21,6 +23,7 @@ const chosen=new Set<string>();
 // Independent, transient checkbox selection for deleting research rows.
 // Never mix it with the durable Seller listing selection.
 const deleteChosen=new Set<string>();let deleteMode=false;
+let galleryManager:ReturnType<typeof attachGalleryManager>|undefined;
 let selectedShop='';let sellerMallId='';let submittedIds=new Set<string>();let busy=false;let lastFingerprint='';
 let sellerOpsSnapshot:SellerOperationSnapshot|undefined;let sellerOpsPage=1;
 let lastInlineQueueRevision='';
@@ -39,9 +42,9 @@ let activeSellerTabId:number|undefined;
 const selectedSellerTab=()=>sellerTabsCache.find(tab=>tab.id===activeSellerTabId && tab.identity);
 const selectedSellerMall=()=>selectedSellerTab()?.identity;
 const SELLER_OP_PAGE_SIZE=25;
-// Four workspace actions share one UI. The initial action calls SCAN_SELLER,
+// Three workspace actions share one UI. The initial action calls SCAN_SELLER,
 // but only the original confirmed Start button may create an editing batch.
-const SELLER_ACTION_BUTTONS=['ops-initial','ops-inactive-edit','ops-category','ops-price','ops-stock'] as const;
+const SELLER_ACTION_BUTTONS=['ops-initial','ops-inactive-edit','ops-price'] as const;
 type SellerActionButton=typeof SELLER_ACTION_BUTTONS[number];
 const selectedKey='topSalesManagerDashboardSelection';
 const isSubmitted=(p:SourceProduct)=>submittedIds.has(p.sourceGoodsId);
@@ -72,7 +75,7 @@ function disableButtons():void {
   const priceLocked=priceQueueLocksSeller(latest.priceUpdate);
   const bound=Boolean(selectedSellerMall());
   const correctBatch=!s?.sellerMallId || s.sellerMallId===sellerMallId;
-  for(const id of ['reload-seller-tabs','ops-initial','ops-inactive-edit','ops-category','ops-price','ops-stock'])
+  for(const id of ['reload-seller-tabs','ops-initial','ops-inactive-edit','ops-price'])
     $<HTMLButtonElement>(id).disabled=busy||running||(priceLocked&&id!=='ops-price')||(id==='reload-seller-tabs'&&['Paused','Ready'].includes(s?.status??''))||(id!=='reload-seller-tabs'&&!bound);
   for(const id of ['scan-all','start','reset','save-delays','backup','export-log'])
     ($<HTMLButtonElement>(id)).disabled=busy||(id==='scan-all'&&latest.scan?.status==='running')||((id==='start'||id==='reset')&&running)||(id==='start'&&!bound);
@@ -87,7 +90,7 @@ function disableButtons():void {
   // A saved checkpoint must be resumed/retried, never overwritten by a new Start.
   $<HTMLButtonElement>('start').disabled ||= deleteMode||!correctBatch||Boolean(s?.batchId&&['Running','Pausing','Ready','Paused'].includes(s.status));
   const opsRows=priceViewActive?filterPriceItems(pricePlanForMall(latest.priceUpdate,sellerMallId)?.items??[],sellerOpsStage,sellerOpsQuery):sellerOpsSnapshot
-    ?filterSellerWorkflow(sellerOpsSnapshot.products,sellerOpsSnapshot.operation,sellerOpsStage,sellerOpsQuery)
+    ?filterSellerWorkflow(sellerOpsSnapshot.products,sellerOpsStage,sellerOpsQuery)
     :initialSellerPreview?filterInitialTargetRows(initialTargetPreviewRows(initialSellerPreview.targets),sellerOpsQuery):[];
   const opsTotalPages=Math.max(1,Math.ceil(opsRows.length/SELLER_OP_PAGE_SIZE));
   $<HTMLButtonElement>('ops-prev').disabled=busy||sellerOpsPage<=1;
@@ -148,24 +151,46 @@ function renderProducts():void {
   const pageView=paginate(visibleProducts,libraryPage,LIBRARY_PAGE_SIZE);
   libraryPage=pageView.page;pageProducts=pageView.rows;
   const body=$<HTMLTableSectionElement>('product-rows');body.replaceChildren();
-  if(!visibleProducts.length){const row=elem('tr'),td=elem('td','empty','Không có sản phẩm phù hợp. Hãy quét shop đối thủ hoặc điều chỉnh bộ lọc.');td.setAttribute('colspan','8');row.append(td);body.append(row);}
+  if(!visibleProducts.length){const row=elem('tr'),td=elem('td','empty','Không có sản phẩm phù hợp. Hãy quét shop đối thủ hoặc điều chỉnh bộ lọc.');td.setAttribute('colspan','7');row.append(td);body.append(row);}
   const fragment=document.createDocumentFragment();
   for(const p of pageProducts){
-    const tr=elem('tr');
+    const tr=elem('tr','library-item-row');
     const t1=elem('td'),box=document.createElement('input');box.type='checkbox';
     box.checked=deleteMode?deleteChosen.has(p.key):(chosen.has(p.key)&&!isSubmitted(p));
+    tr.classList.toggle('is-selected',box.checked);
+    tr.classList.toggle('is-submitted',isSubmitted(p));
     box.disabled=!deleteMode&&(isSubmitted(p)||!p.imageUrl);
     box.title=deleteMode?'Chọn để xóa khỏi Thư viện sản phẩm':box.disabled?'Không thể đăng sản phẩm này vào shop hiện tại':'Chọn để đăng lên Seller';
+    box.setAttribute('aria-label',`Chọn sản phẩm: ${p.title}`);
     box.addEventListener('change',()=>{
       const selected=deleteMode?deleteChosen:chosen;
       box.checked?selected.add(p.key):selected.delete(p.key);
+      tr.classList.toggle('is-selected',box.checked);
       if(!deleteMode)saveChosen();updateSelectedCount();
     });t1.append(box);
-    const t2=elem('td'),flex=elem('div','product-cell'),image=document.createElement('img');image.className='thumb';image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
+    // Library cards stay within the existing Seller-compatible table.
+    // Keep product actions inline: a gallery button must not stretch to a full-width row.
+    const t2=elem('td','library-product-column'),flex=elem('div','product-cell'),image=document.createElement('img');
+    image.className='thumb';image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';
     try{if(p.imageUrl.startsWith('https://'))image.src=p.imageUrl;}catch{/* Keep placeholder */}
     const copy=elem('div','product-copy');const link=document.createElement('a');link.className='product-title';link.textContent=p.title;link.title=p.title;
     const href=safeHref(p.productUrl);if(href){link.href=href;link.target='_blank';link.rel='noopener noreferrer';}else link.removeAttribute('href');
-    copy.append(link,elem('span','product-id',`${p.shopName}  · Goods ID nguồn ${p.sourceGoodsId}`));flex.append(image,copy);t2.append(flex);
+    const meta=elem('div','library-product-meta');
+    meta.append(elem('span','library-shop-name',p.shopName),elem('span','library-meta-separator','·'),elem('span','product-id',`Goods ID ${p.sourceGoodsId}`));
+    const tools=elem('div','library-product-tools');
+    if(p.captureMethod==='product-detail')tools.append(elem('span','capture-source-badge','Get từ chi tiết'));
+    const galleryCount=galleryForProduct(p).length;
+    if(galleryCount){
+      const kept=selectedGalleryForProduct(p).length;
+      const galleryButton=document.createElement('button');galleryButton.type='button';galleryButton.className='gallery-open-button';
+      galleryButton.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>';
+      galleryButton.append(document.createTextNode(kept===galleryCount?`${galleryCount} ảnh`:`${kept}/${galleryCount} ảnh`));
+      galleryButton.setAttribute('aria-label',`Mở bộ ảnh sản phẩm (${kept} trong ${galleryCount} ảnh được giữ)`);
+      galleryButton.title='Xem ảnh, chọn Main Image và loại ảnh không cần dùng khi Listing';
+      galleryButton.addEventListener('click',()=>galleryManager?.open(p));
+      tools.append(galleryButton);
+    }
+    copy.append(link,meta,tools);flex.append(image,copy);t2.append(flex);
     const t3=elem('td','sold',p.soldText||(p.sold>0?`${formatN(p.sold)} đã bán`:'—'));
     if(!p.soldText&&p.sold===0)t3.title='Sản phẩm đối thủ không hiển thị số lượt bán.';
     const hasPrice=typeof p.price==='number'&&Number.isFinite(p.price);
@@ -197,7 +222,9 @@ function renderProducts():void {
       await refresh();message('Đã đưa giá Base đề xuất về chế độ tự tính.','success');
     });});
     notes.append(origin,reset);tSuggested.append(notes);
-    const t4=elem('td','rank',`#${p.rank}`);t4.title='Thứ tự sản phẩm trên shop tại lần quét gần nhất.';
+    const directOnly=p.captureMethod==='product-detail'&&p.rank===0;
+    const t4=elem('td','rank',directOnly?'Get':`#${p.rank}`);
+    t4.title=directOnly?'Được Get trực tiếp từ trang chi tiết sản phẩm.':'Thứ tự sản phẩm trên shop tại lần quét gần nhất.';
     const t5=elem('td'),status=elem('span',isSubmitted(p)?'pill used':!p.imageUrl?'pill warn':'pill',isSubmitted(p)?'Đã Submit':!p.imageUrl?'Thiếu hình ảnh':'Có thể đăng');t5.append(status);
     tr.append(t1,t2,t3,tPrice,tSuggested,t4,t5);fragment.append(tr);
   }
@@ -227,7 +254,7 @@ function goLibraryPage(page:number):void {
 function renderShops():void {
   const shops=new Map<string,string>();for(const p of allProducts)shops.set(p.mallId,p.shopName);
   const select=$<HTMLSelectElement>('shop-filter'),current=selectedShop;
-  select.replaceChildren();select.add(new Option('Tất cả shop đã quét',''));
+  select.replaceChildren();select.add(new Option('Tất cả shop đã lưu',''));
   for(const [id,label] of shops)select.add(new Option(`${label} (${id})`,id));
   if(current&&shops.has(current))select.value=current;
   else if(shops.size===1){selectedShop=[...shops.keys()][0]!;select.value=selectedShop;}
@@ -287,7 +314,7 @@ function updateOverview(result:DashboardResponse):void {
     :result.scan?.message?`${result.scan.count??0} sản phẩm${result.scan.status==='partial'?' · Kết quả chưa đầy đủ':''}`:'';
   txt('scan-status',`${scanLabel}${scanDetail?` · ${scanDetail}`:''}`);
   $<HTMLElement>('scan-status').classList.toggle('scan-partial',result.scan?.status==='partial');
-  const fingerprint=JSON.stringify([competitorSettings,sellerMallId,[...submittedIds].sort().join('|'),allProducts.length,allProducts.map(p=>`${p.key}:${p.scanId}:${p.pricing?.manualBasePrice??''}`).join('|')]);
+  const fingerprint=JSON.stringify([competitorSettings,sellerMallId,[...submittedIds].sort().join('|'),allProducts.length,allProducts.map(p=>`${p.key}:${p.scanId}:${p.capturedAt??''}:${p.title}:${p.price??''}:${p.imageUrl}:${p.imageSelection?.updatedAt??''}:${p.pricing?.manualBasePrice??''}`).join('|')]);
   // Do not destroy a focused Base Price input during an asynchronous refresh.
   // The pending fingerprint will be applied after the input loses focus.
   const editingSuggestedBase=document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains('base-price-input');
@@ -473,12 +500,10 @@ function clearSellerOperations(note='Mở Seller Products rồi chọn chức n�
   $<HTMLElement>('seller-ops-summary').hidden=true;
   renderSellerOperations();
 }
-function updateOperationFilters(operation:SellerOperation):void {
+function updateOperationFilters():void {
   const selection=$<HTMLSelectElement>('ops-stage-filter');
   selection.replaceChildren(new Option('Tất cả giai đoạn xử lý',''));
-  if(operation==='price'){
-    for(const [name,label] of Object.entries(PRICE_ITEM_LABELS))selection.add(new Option(label,name));
-  }else for(const name of SELLER_WORKFLOW_OPTIONS[operation])selection.add(new Option(SELLER_WORKFLOW_LABELS[name],name));
+  for(const [name,label] of Object.entries(PRICE_ITEM_LABELS))selection.add(new Option(label,name));
   $<HTMLElement>('ops-stage-field').hidden=false;
   selection.value=sellerOpsStage;
   $<HTMLElement>('ops-filters').hidden=false;
@@ -487,8 +512,7 @@ function renderSellerOperations():void {
   if(priceViewActive){renderPriceOperations();return;}
   const snap=sellerOpsSnapshot,initial=initialSellerPreview;
   const allRows=snap?.products??(initial?initialTargetPreviewRows(initial.targets):[]);
-  const isCategory=snap?.operation==='category';
-  const rows=snap?filterSellerWorkflow(allRows,snap.operation,sellerOpsStage,sellerOpsQuery)
+  const rows=snap?filterSellerWorkflow(allRows,sellerOpsStage,sellerOpsQuery)
     :initial?filterInitialTargetRows(allRows,sellerOpsQuery):[];
   const page=paginate(rows,sellerOpsPage,SELLER_OP_PAGE_SIZE);
   // Join by actual Seller Goods ID assigned by QueueEngine, never source rank.
@@ -556,18 +580,10 @@ function renderSellerOperations():void {
       if(queueBox.hasChildNodes())status.append(queueBox);
     }
     if(snap){
-      const stage=sellerWorkflowStage(p,snap.operation),label=SELLER_WORKFLOW_LABELS[stage];
-      const warning=stage==='needs-verification'||stage==='initial-review'||stage==='price-not-green'||stage==='stock-price-not-green'||stage==='stock-unknown-quantity';
-      const ready=stage==='category-ready'||stage==='stock-candidate';
-      const pill=elem('span',`ops-stage-badge ${ready?'ready':warning?'warn':'muted'}`,label);
-      pill.title=p.categoryReadiness?categoryReasonVi(p.categoryReadiness.reason):(stage==='untracked'
-        ?'Không có bằng chứng Submit xác nhận trong lịch sử. Đây có thể là item mồi chưa sửa hoặc đã sửa ngoài extension.'
-        :'Chỉ là dữ liệu xem trước. Không sử dụng trạng thái này làm căn cứ duy nhất để tự động chỉnh sửa giá, danh mục hoặc tồn kho.');
+      const stage=sellerWorkflowStage(p),label=SELLER_WORKFLOW_LABELS[stage];
+      const pill=elem('span',`ops-stage-badge ${stage==='price-not-green'?'warn':'ready'}`,label);
+      pill.title='Chỉ là trạng thái xem trước; chưa tự động xác nhận Temu đã áp dụng giá.';
       status.append(pill);
-      if(isCategory){
-        if(p.categoryReadiness?.submittedAt)status.append(elem('div','ops-goods-id',`Đã Submit ban đầu: ${new Date(p.categoryReadiness.submittedAt).toLocaleDateString()}`));
-        if(p.categoryReadiness?.status==='verify')status.append(elem('div','ops-row-reason',categoryReasonVi(p.categoryReadiness.reason)));
-      }
     }
     tr.append(status);
     const base=elem('td','',p.basePrice||'—');
@@ -578,23 +594,21 @@ function renderSellerOperations():void {
   $<HTMLButtonElement>('ops-prev').disabled=busy||page.page<=1;
   $<HTMLButtonElement>('ops-next').disabled=busy||page.page>=page.totalPages;
   if(snap){
-    const counts=workflowCounts(allRows,snap.operation);
+    const counts=workflowCounts(allRows);
     const metrics=$<HTMLElement>('ops-workflow-metrics');metrics.replaceChildren();
-    const isCategoryCount=snap.operation==='category';
-    const total=isCategoryCount?new Set(allRows.map(p=>p.goodsId)).size:allRows.length;
-    for(const [stage,label] of [['','Tất cả sản phẩm'] as const,...SELLER_WORKFLOW_OPTIONS[snap.operation].map(value=>[value,SELLER_WORKFLOW_LABELS[value]] as const)]){
-      const count=stage?(counts[stage]??0):total;
+    for(const [stage,label] of [['','Tất cả sản phẩm'] as const,...SELLER_WORKFLOW_OPTIONS.map(value=>[value,SELLER_WORKFLOW_LABELS[value]] as const)]){
+      const count=stage?(counts[stage]??0):allRows.length;
       const button=document.createElement('button');button.type='button';
-      button.className=`ops-metric ${stage===sellerOpsStage?'current':''} ${stage==='category-ready'||stage==='stock-candidate'?'good':stage==='initial-review'||stage==='needs-verification'?'warn':''}`;
+      button.className=`ops-metric ${stage===sellerOpsStage?'current':''} ${stage==='price-green'?'good':''}`;
       button.append(elem('strong','',formatN(count)),elem('small','',label));
-      button.title=isCategoryCount?'Đếm theo Goods ID duy nhất':'Đếm theo số dòng SKU';
+      button.title='Đếm theo số dòng SKU';
       button.addEventListener('click',()=>{sellerOpsStage=stage;sellerOpsPage=1;$<HTMLSelectElement>('ops-stage-filter').value=stage;renderSellerOperations();});
       metrics.append(button);
     }
     metrics.hidden=false;
     txt('ops-count',`${formatN(rows.length)} hiển thị / ${formatN(allRows.length)} dòng SKU/Seller · ${formatN(new Set(allRows.map(p=>p.goodsId)).size)} Goods ID`);
     txt('ops-pages',`${snap.pagesScanned} trang Seller`);
-    txt('ops-substatus',isCategoryCount?'Danh mục: đếm Goods ID duy nhất':`${snap.operation==='price'?'Giá':'Tồn kho'}: đếm trạng thái theo SKU`);
+    txt('ops-substatus','Giá: đếm trạng thái theo SKU');
     txt('ops-price-status',`Giá Base tích xanh: ${allRows.filter(p=>p.priceApproved).length} · Còn lại: ${allRows.filter(p=>!p.priceApproved).length}`);
     $<HTMLElement>('seller-ops-summary').hidden=false;
     txt('ops-page-note',`Shop ${selectedSellerMall()?.shopLabel??'Chưa rõ'} · Mall ${snap.sellerMallId} (đọc từ Temu) · Tab ${snap.tabId} · ${snap.view} · ${new Date(snap.capturedAt).toLocaleString()} · Chỉ đọc. Bộ lọc không chỉnh sửa sản phẩm.`);
@@ -748,37 +762,28 @@ async function runInitialSellerScan(view:'Incomplete'|'Inactive'='Incomplete'):P
   }
 }
 
-async function runSellerOperations(operation:SellerOperation):Promise<void> {
-  if(operation==='price'&&priceQueueLocksSeller(latest.priceUpdate)){displaySavedPriceUpdate();return;}
-  if(priceQueueLocksSeller(latest.priceUpdate))throw new Error('Hàng đợi giá đang giữ phiên Seller. Hãy xử lý hàng đợi trước khi quét chức năng khác.');
-  clearSellerOperations();
+async function runSellerOperations():Promise<void> {
   const tab=selectedSellerTab(),currentMall=selectedSellerMall();
-  if(!tab||!currentMall)throw new Error('Chưa xác định được Mall ID. Mở Seller Products rồi bấm Đồng bộ shop.');
+  if(!tab||!currentMall)throw new Error('Không xác định được Seller Mall ID. Mở Seller Products rồi bấm Đồng bộ shop.');
   const {id:tabId,windowId}=tab,shopMall=currentMall.sellerMallId;
-  const view=operation==='category'?'Incomplete':'Inactive';
-  txt('seller-ops-status',`Đang đọc ${view} của ${currentMall.shopLabel} · Mall ${shopMall}...`);
+  txt('seller-ops-status',`Đang đọc Inactive của ${currentMall.shopLabel} · Mall ${shopMall}...`);
   try {
-    const result=await send({type:'SELLER_OP_SCAN',tabId,windowId,sellerMallId:shopMall,operation});
+    const result=await send({type:'SELLER_OP_SCAN',tabId,windowId,sellerMallId:shopMall,operation:'price'});
     if(!result.sellerOperations?.complete)throw new Error('Chưa có kết quả quét Seller đầy đủ.');
-    // A closed tab can be replaced by a new tab that has the identical Mall ID.
-    // Re-sample the live Temu page before displaying any recovered rows.
+    // A closed tab can be replaced by another verified tab of the same Mall.
     if(result.sellerOperations.tabId!==tabId)await loadSellerTabs();
-    if(selectedSellerMall()?.sellerMallId!==shopMall ||
-      selectedSellerTab()?.id!==result.sellerOperations.tabId)
+    if(selectedSellerMall()?.sellerMallId!==shopMall || selectedSellerTab()?.id!==result.sellerOperations.tabId)
       throw new Error('Shop hoặc tab Seller đã đổi trong lúc quét. Kết quả được từ chối để bảo vệ dữ liệu.');
     sellerOpsSnapshot=result.sellerOperations;sellerOpsPage=1;sellerOpsStage='';sellerOpsQuery='';
-    if(operation==='price'){
-      if(!result.priceUpdate?.plan||result.priceUpdate.plan.sellerMallId!==shopMall)throw new Error('Chưa nhận được bản đối chiếu giá của đúng shop.');
-      latest.priceUpdate=result.priceUpdate;synchronizePriceSelection();
-    }
-    updateOperationFilters(operation);
-    const button=operation==='category'?'ops-category':operation==='price'?'ops-price':'ops-stock';
-    selectSellerAction(button);renderSellerOperations();
-    txt('seller-ops-status',`${operation==='category'?'Chỉnh sửa danh mục':operation==='price'?'Cập nhật giá':'Cập nhật tồn kho'} · ${formatN(new Set(sellerOpsSnapshot.products.map(p=>p.goodsId)).size)} Goods ID · ${sellerOpsSnapshot.pagesScanned} trang.`);
+    if(!result.priceUpdate?.plan||result.priceUpdate.plan.sellerMallId!==shopMall)throw new Error('Chưa nhận được bản đối chiếu giá của đúng shop.');
+    latest.priceUpdate=result.priceUpdate;synchronizePriceSelection();
+    updateOperationFilters();
+    selectSellerAction('ops-price');renderSellerOperations();
+    txt('seller-ops-status',`Cập nhật giá · ${formatN(new Set(sellerOpsSnapshot.products.map(p=>p.goodsId)).size)} Goods ID · ${sellerOpsSnapshot.pagesScanned} trang.`);
     $<HTMLElement>('seller-ops-status').className='seller-ops-status success';
     message(`${currentMall.shopLabel}: đã tải ${sellerOpsSnapshot.products.length} dòng Seller.`,'success');
   }catch(error){
-    clearSellerOperations(`Seller ${view} quét lỗi: ${error instanceof Error?error.message:String(error)}.`);
+    clearSellerOperations(`Seller Inactive quét lỗi: ${error instanceof Error?error.message:String(error)}.`);
     $<HTMLElement>('seller-ops-status').className='seller-ops-status error';
     throw error;
   }
@@ -868,8 +873,7 @@ function wire():void {
   // show the checkpoint without modifying its target snapshot.
   $<HTMLButtonElement>('ops-initial').addEventListener('click',()=>{void action(()=>openInitialListing('Incomplete'));});
   $<HTMLButtonElement>('ops-inactive-edit').addEventListener('click',()=>{void action(()=>openInitialListing('Inactive'));});
-  for(const [button,operation] of [['ops-category','category'],['ops-price','price'],['ops-stock','stock']] as const)
-    $<HTMLButtonElement>(button).addEventListener('click',()=>{sellerWorkspaceChosenByUser=true;void action(()=>runSellerOperations(operation));});
+  $<HTMLButtonElement>('ops-price').addEventListener('click',()=>{sellerWorkspaceChosenByUser=true;void action(()=>runSellerOperations());});
   $<HTMLButtonElement>('price-update-start').addEventListener('click',()=>{void action(async()=>{
     const state=latest.priceUpdate,plan=pricePlanForMall(state,sellerMallId);
     if(!plan)throw new Error('Chưa có bản giá của shop hiện tại. Hãy tải lại Cập nhật giá.');
@@ -978,6 +982,10 @@ function wire():void {
   $<HTMLButtonElement>('export-log').addEventListener('click',()=>{void action(async()=>{const r=await send({type:'EXPORT_LOG'});download(r.log??'{}',`temu-listing-log-${new Date().toISOString().slice(0,10)}.json`);});});
 }
 async function main():Promise<void> {
+  galleryManager=attachGalleryManager(async(key,urls,mainUrl)=>{
+    await send({type:'SAVE_IMAGE_SELECTION',sourceKey:key,includedUrls:urls,mainUrl});
+    await refresh();message('Đã lưu bộ ảnh sử dụng cho Listing. Main Image đã cập nhật.','success');
+  });
   wire();
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area!=='local'||!changes[COMPETITOR_PRICING_SETTINGS_KEY])return;

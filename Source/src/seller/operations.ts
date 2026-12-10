@@ -2,16 +2,8 @@ import {AppError} from '../shared/errors';
 
 /** New read-only Seller Operations. The original Initial Listing target scan
  * and its stored snapshot are deliberately kept independent. */
-export type SellerOperation='category'|'price'|'stock';
+export type SellerOperation='price';
 export type SellerProductsView='Incomplete'|'Inactive';
-export interface CategoryReadiness {
-  /** ready is a conservative precondition for opening the Category popup,
-   * not proof that Temu already approved or that a category was changed. */
-  status:'ready'|'waiting'|'verify'|'not-listed';
-  reason:string;
-  sourceGoodsId?:string;
-  submittedAt?:string;
-}
 export interface SellerOperationProduct {
   goodsId:string;
   skuIds:string[];
@@ -25,7 +17,6 @@ export interface SellerOperationProduct {
   quantity:string;
   page:number;
   orderIndex:number;
-  categoryReadiness?:CategoryReadiness;
 }
 export interface SellerOperationPage {
   products:SellerOperationProduct[];
@@ -51,11 +42,9 @@ export interface SellerOperationSnapshot {
   complete:true;
 }
 export function viewForSellerOperation(value:SellerOperation):SellerProductsView {
-  switch(value) {
-    case 'category':return 'Incomplete';
-    case 'price':case 'stock':return 'Inactive';
-    default:throw new AppError('SELLER_OPERATION_INVALID','Choose Category Correction, Price Update or Stock Update.');
-  }
+  // Commands received at runtime are untrusted even if TypeScript narrows this union.
+  if(value!=='price')throw new AppError('SELLER_OPERATION_INVALID','Only Base Price Update is supported.');
+  return 'Inactive';
 }
 /** Require a complete snapshot: zero-item pages are valid only if Temu itself
  * explicitly reports zero products. Never accept silent partial pagination. */

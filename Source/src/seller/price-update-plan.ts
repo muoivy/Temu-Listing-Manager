@@ -4,7 +4,7 @@ import {AppError} from '../shared/errors';
 import type {ListingHistoryRecord,SourceProduct} from '../shared/types';
 import {basePriceForLibraryProduct,validateCompetitorPricingSettings} from '../pricing/competitor';
 import type {CompetitorPricingAssumptions} from '../pricing/competitor';
-import {normalizedListingTitle} from './category-readiness';
+import {normalizedListingTitle} from './title-normalize';
 import type {SellerOperationSnapshot} from './operations';
 import type {PriceUpdateItem,PriceUpdatePlan,PriceUpdateReceipt} from './price-update-types';
 

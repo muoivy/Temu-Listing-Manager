@@ -14,6 +14,8 @@ const pagination_1 = require("./pagination");
 const seller_session_selection_1 = require("./seller-session-selection");
 const initial_target_preview_1 = require("./initial-target-preview");
 const initial_queue_overlay_1 = require("./initial-queue-overlay");
+const gallery_manager_1 = require("./gallery-manager");
+const product_merge_1 = require("../database/product-merge");
 const filter_sort_1 = require("../library/filter-sort");
 const $ = (id) => document.getElementById(id);
 let latest = { ok: true };
@@ -27,6 +29,7 @@ const chosen = new Set();
 // Never mix it with the durable Seller listing selection.
 const deleteChosen = new Set();
 let deleteMode = false;
+let galleryManager;
 let selectedShop = '';
 let sellerMallId = '';
 let submittedIds = new Set();
@@ -50,9 +53,9 @@ let activeSellerTabId;
 const selectedSellerTab = () => sellerTabsCache.find(tab => tab.id === activeSellerTabId && tab.identity);
 const selectedSellerMall = () => selectedSellerTab()?.identity;
 const SELLER_OP_PAGE_SIZE = 25;
-// Four workspace actions share one UI. The initial action calls SCAN_SELLER,
+// Three workspace actions share one UI. The initial action calls SCAN_SELLER,
 // but only the original confirmed Start button may create an editing batch.
-const SELLER_ACTION_BUTTONS = ['ops-initial', 'ops-inactive-edit', 'ops-category', 'ops-price', 'ops-stock'];
+const SELLER_ACTION_BUTTONS = ['ops-initial', 'ops-inactive-edit', 'ops-price'];
 const selectedKey = 'topSalesManagerDashboardSelection';
 const isSubmitted = (p) => submittedIds.has(p.sourceGoodsId);
 const formatN = (n) => new Intl.NumberFormat('en-US').format(n);
@@ -108,7 +111,7 @@ function disableButtons() {
     const priceLocked = (0, price_update_ui_1.priceQueueLocksSeller)(latest.priceUpdate);
     const bound = Boolean(selectedSellerMall());
     const correctBatch = !s?.sellerMallId || s.sellerMallId === sellerMallId;
-    for (const id of ['reload-seller-tabs', 'ops-initial', 'ops-inactive-edit', 'ops-category', 'ops-price', 'ops-stock'])
+    for (const id of ['reload-seller-tabs', 'ops-initial', 'ops-inactive-edit', 'ops-price'])
         $(id).disabled = busy || running || (priceLocked && id !== 'ops-price') || (id === 'reload-seller-tabs' && ['Paused', 'Ready'].includes(s?.status ?? '')) || (id !== 'reload-seller-tabs' && !bound);
     for (const id of ['scan-all', 'start', 'reset', 'save-delays', 'backup', 'export-log'])
         ($(id)).disabled = busy || (id === 'scan-all' && latest.scan?.status === 'running') || ((id === 'start' || id === 'reset') && running) || (id === 'start' && !bound);
@@ -123,7 +126,7 @@ function disableButtons() {
     // A saved checkpoint must be resumed/retried, never overwritten by a new Start.
     $('start').disabled ||= deleteMode || !correctBatch || Boolean(s?.batchId && ['Running', 'Pausing', 'Ready', 'Paused'].includes(s.status));
     const opsRows = priceViewActive ? (0, price_update_ui_1.filterPriceItems)((0, price_update_ui_1.pricePlanForMall)(latest.priceUpdate, sellerMallId)?.items ?? [], sellerOpsStage, sellerOpsQuery) : sellerOpsSnapshot
-        ? (0, operations_workflow_1.filterSellerWorkflow)(sellerOpsSnapshot.products, sellerOpsSnapshot.operation, sellerOpsStage, sellerOpsQuery)
+        ? (0, operations_workflow_1.filterSellerWorkflow)(sellerOpsSnapshot.products, sellerOpsStage, sellerOpsQuery)
         : initialSellerPreview ? (0, initial_target_preview_1.filterInitialTargetRows)((0, initial_target_preview_1.initialTargetPreviewRows)(initialSellerPreview.targets), sellerOpsQuery) : [];
     const opsTotalPages = Math.max(1, Math.ceil(opsRows.length / SELLER_OP_PAGE_SIZE));
     $('ops-prev').disabled = busy || sellerOpsPage <= 1;
@@ -197,27 +200,33 @@ function renderProducts() {
     body.replaceChildren();
     if (!visibleProducts.length) {
         const row = elem('tr'), td = elem('td', 'empty', 'Không có sản phẩm phù hợp. Hãy quét shop đối thủ hoặc điều chỉnh bộ lọc.');
-        td.setAttribute('colspan', '8');
+        td.setAttribute('colspan', '7');
         row.append(td);
         body.append(row);
     }
     const fragment = document.createDocumentFragment();
     for (const p of pageProducts) {
-        const tr = elem('tr');
+        const tr = elem('tr', 'library-item-row');
         const t1 = elem('td'), box = document.createElement('input');
         box.type = 'checkbox';
         box.checked = deleteMode ? deleteChosen.has(p.key) : (chosen.has(p.key) && !isSubmitted(p));
+        tr.classList.toggle('is-selected', box.checked);
+        tr.classList.toggle('is-submitted', isSubmitted(p));
         box.disabled = !deleteMode && (isSubmitted(p) || !p.imageUrl);
         box.title = deleteMode ? 'Chọn để xóa khỏi Thư viện sản phẩm' : box.disabled ? 'Không thể đăng sản phẩm này vào shop hiện tại' : 'Chọn để đăng lên Seller';
+        box.setAttribute('aria-label', `Chọn sản phẩm: ${p.title}`);
         box.addEventListener('change', () => {
             const selected = deleteMode ? deleteChosen : chosen;
             box.checked ? selected.add(p.key) : selected.delete(p.key);
+            tr.classList.toggle('is-selected', box.checked);
             if (!deleteMode)
                 saveChosen();
             updateSelectedCount();
         });
         t1.append(box);
-        const t2 = elem('td'), flex = elem('div', 'product-cell'), image = document.createElement('img');
+        // Library cards stay within the existing Seller-compatible table.
+        // Keep product actions inline: a gallery button must not stretch to a full-width row.
+        const t2 = elem('td', 'library-product-column'), flex = elem('div', 'product-cell'), image = document.createElement('img');
         image.className = 'thumb';
         image.alt = '';
         image.loading = 'lazy';
@@ -240,7 +249,25 @@ function renderProducts() {
         }
         else
             link.removeAttribute('href');
-        copy.append(link, elem('span', 'product-id', `${p.shopName}  · Goods ID nguồn ${p.sourceGoodsId}`));
+        const meta = elem('div', 'library-product-meta');
+        meta.append(elem('span', 'library-shop-name', p.shopName), elem('span', 'library-meta-separator', '·'), elem('span', 'product-id', `Goods ID ${p.sourceGoodsId}`));
+        const tools = elem('div', 'library-product-tools');
+        if (p.captureMethod === 'product-detail')
+            tools.append(elem('span', 'capture-source-badge', 'Get từ chi tiết'));
+        const galleryCount = (0, product_merge_1.galleryForProduct)(p).length;
+        if (galleryCount) {
+            const kept = (0, product_merge_1.selectedGalleryForProduct)(p).length;
+            const galleryButton = document.createElement('button');
+            galleryButton.type = 'button';
+            galleryButton.className = 'gallery-open-button';
+            galleryButton.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>';
+            galleryButton.append(document.createTextNode(kept === galleryCount ? `${galleryCount} ảnh` : `${kept}/${galleryCount} ảnh`));
+            galleryButton.setAttribute('aria-label', `Mở bộ ảnh sản phẩm (${kept} trong ${galleryCount} ảnh được giữ)`);
+            galleryButton.title = 'Xem ảnh, chọn Main Image và loại ảnh không cần dùng khi Listing';
+            galleryButton.addEventListener('click', () => galleryManager?.open(p));
+            tools.append(galleryButton);
+        }
+        copy.append(link, meta, tools);
         flex.append(image, copy);
         t2.append(flex);
         const t3 = elem('td', 'sold', p.soldText || (p.sold > 0 ? `${formatN(p.sold)} đã bán` : '—'));
@@ -293,8 +320,9 @@ function renderProducts() {
         });
         notes.append(origin, reset);
         tSuggested.append(notes);
-        const t4 = elem('td', 'rank', `#${p.rank}`);
-        t4.title = 'Thứ tự sản phẩm trên shop tại lần quét gần nhất.';
+        const directOnly = p.captureMethod === 'product-detail' && p.rank === 0;
+        const t4 = elem('td', 'rank', directOnly ? 'Get' : `#${p.rank}`);
+        t4.title = directOnly ? 'Được Get trực tiếp từ trang chi tiết sản phẩm.' : 'Thứ tự sản phẩm trên shop tại lần quét gần nhất.';
         const t5 = elem('td'), status = elem('span', isSubmitted(p) ? 'pill used' : !p.imageUrl ? 'pill warn' : 'pill', isSubmitted(p) ? 'Đã Submit' : !p.imageUrl ? 'Thiếu hình ảnh' : 'Có thể đăng');
         t5.append(status);
         tr.append(t1, t2, t3, tPrice, tSuggested, t4, t5);
@@ -338,7 +366,7 @@ function renderShops() {
         shops.set(p.mallId, p.shopName);
     const select = $('shop-filter'), current = selectedShop;
     select.replaceChildren();
-    select.add(new Option('Tất cả shop đã quét', ''));
+    select.add(new Option('Tất cả shop đã lưu', ''));
     for (const [id, label] of shops)
         select.add(new Option(`${label} (${id})`, id));
     if (current && shops.has(current))
@@ -411,7 +439,7 @@ function updateOverview(result) {
         : result.scan?.message ? `${result.scan.count ?? 0} sản phẩm${result.scan.status === 'partial' ? ' · Kết quả chưa đầy đủ' : ''}` : '';
     txt('scan-status', `${scanLabel}${scanDetail ? ` · ${scanDetail}` : ''}`);
     $('scan-status').classList.toggle('scan-partial', result.scan?.status === 'partial');
-    const fingerprint = JSON.stringify([competitorSettings, sellerMallId, [...submittedIds].sort().join('|'), allProducts.length, allProducts.map(p => `${p.key}:${p.scanId}:${p.pricing?.manualBasePrice ?? ''}`).join('|')]);
+    const fingerprint = JSON.stringify([competitorSettings, sellerMallId, [...submittedIds].sort().join('|'), allProducts.length, allProducts.map(p => `${p.key}:${p.scanId}:${p.capturedAt ?? ''}:${p.title}:${p.price ?? ''}:${p.imageUrl}:${p.imageSelection?.updatedAt ?? ''}:${p.pricing?.manualBasePrice ?? ''}`).join('|')]);
     // Do not destroy a focused Base Price input during an asynchronous refresh.
     // The pending fingerprint will be applied after the input loses focus.
     const editingSuggestedBase = document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains('base-price-input');
@@ -663,16 +691,11 @@ function clearSellerOperations(note = 'Mở Seller Products rồi chọn chức 
     $('seller-ops-summary').hidden = true;
     renderSellerOperations();
 }
-function updateOperationFilters(operation) {
+function updateOperationFilters() {
     const selection = $('ops-stage-filter');
     selection.replaceChildren(new Option('Tất cả giai đoạn xử lý', ''));
-    if (operation === 'price') {
-        for (const [name, label] of Object.entries(price_update_ui_1.PRICE_ITEM_LABELS))
-            selection.add(new Option(label, name));
-    }
-    else
-        for (const name of operations_workflow_1.SELLER_WORKFLOW_OPTIONS[operation])
-            selection.add(new Option(operations_workflow_1.SELLER_WORKFLOW_LABELS[name], name));
+    for (const [name, label] of Object.entries(price_update_ui_1.PRICE_ITEM_LABELS))
+        selection.add(new Option(label, name));
     $('ops-stage-field').hidden = false;
     selection.value = sellerOpsStage;
     $('ops-filters').hidden = false;
@@ -684,8 +707,7 @@ function renderSellerOperations() {
     }
     const snap = sellerOpsSnapshot, initial = initialSellerPreview;
     const allRows = snap?.products ?? (initial ? (0, initial_target_preview_1.initialTargetPreviewRows)(initial.targets) : []);
-    const isCategory = snap?.operation === 'category';
-    const rows = snap ? (0, operations_workflow_1.filterSellerWorkflow)(allRows, snap.operation, sellerOpsStage, sellerOpsQuery)
+    const rows = snap ? (0, operations_workflow_1.filterSellerWorkflow)(allRows, sellerOpsStage, sellerOpsQuery)
         : initial ? (0, initial_target_preview_1.filterInitialTargetRows)(allRows, sellerOpsQuery) : [];
     const page = (0, pagination_1.paginate)(rows, sellerOpsPage, SELLER_OP_PAGE_SIZE);
     // Join by actual Seller Goods ID assigned by QueueEngine, never source rank.
@@ -769,20 +791,10 @@ function renderSellerOperations() {
                     status.append(queueBox);
             }
             if (snap) {
-                const stage = (0, operations_workflow_1.sellerWorkflowStage)(p, snap.operation), label = operations_workflow_1.SELLER_WORKFLOW_LABELS[stage];
-                const warning = stage === 'needs-verification' || stage === 'initial-review' || stage === 'price-not-green' || stage === 'stock-price-not-green' || stage === 'stock-unknown-quantity';
-                const ready = stage === 'category-ready' || stage === 'stock-candidate';
-                const pill = elem('span', `ops-stage-badge ${ready ? 'ready' : warning ? 'warn' : 'muted'}`, label);
-                pill.title = p.categoryReadiness ? (0, ui_vi_1.categoryReasonVi)(p.categoryReadiness.reason) : (stage === 'untracked'
-                    ? 'Không có bằng chứng Submit xác nhận trong lịch sử. Đây có thể là item mồi chưa sửa hoặc đã sửa ngoài extension.'
-                    : 'Chỉ là dữ liệu xem trước. Không sử dụng trạng thái này làm căn cứ duy nhất để tự động chỉnh sửa giá, danh mục hoặc tồn kho.');
+                const stage = (0, operations_workflow_1.sellerWorkflowStage)(p), label = operations_workflow_1.SELLER_WORKFLOW_LABELS[stage];
+                const pill = elem('span', `ops-stage-badge ${stage === 'price-not-green' ? 'warn' : 'ready'}`, label);
+                pill.title = 'Chỉ là trạng thái xem trước; chưa tự động xác nhận Temu đã áp dụng giá.';
                 status.append(pill);
-                if (isCategory) {
-                    if (p.categoryReadiness?.submittedAt)
-                        status.append(elem('div', 'ops-goods-id', `Đã Submit ban đầu: ${new Date(p.categoryReadiness.submittedAt).toLocaleDateString()}`));
-                    if (p.categoryReadiness?.status === 'verify')
-                        status.append(elem('div', 'ops-row-reason', (0, ui_vi_1.categoryReasonVi)(p.categoryReadiness.reason)));
-                }
             }
             tr.append(status);
             const base = elem('td', '', p.basePrice || '—');
@@ -794,25 +806,23 @@ function renderSellerOperations() {
     $('ops-prev').disabled = busy || page.page <= 1;
     $('ops-next').disabled = busy || page.page >= page.totalPages;
     if (snap) {
-        const counts = (0, operations_workflow_1.workflowCounts)(allRows, snap.operation);
+        const counts = (0, operations_workflow_1.workflowCounts)(allRows);
         const metrics = $('ops-workflow-metrics');
         metrics.replaceChildren();
-        const isCategoryCount = snap.operation === 'category';
-        const total = isCategoryCount ? new Set(allRows.map(p => p.goodsId)).size : allRows.length;
-        for (const [stage, label] of [['', 'Tất cả sản phẩm'], ...operations_workflow_1.SELLER_WORKFLOW_OPTIONS[snap.operation].map(value => [value, operations_workflow_1.SELLER_WORKFLOW_LABELS[value]])]) {
-            const count = stage ? (counts[stage] ?? 0) : total;
+        for (const [stage, label] of [['', 'Tất cả sản phẩm'], ...operations_workflow_1.SELLER_WORKFLOW_OPTIONS.map(value => [value, operations_workflow_1.SELLER_WORKFLOW_LABELS[value]])]) {
+            const count = stage ? (counts[stage] ?? 0) : allRows.length;
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = `ops-metric ${stage === sellerOpsStage ? 'current' : ''} ${stage === 'category-ready' || stage === 'stock-candidate' ? 'good' : stage === 'initial-review' || stage === 'needs-verification' ? 'warn' : ''}`;
+            button.className = `ops-metric ${stage === sellerOpsStage ? 'current' : ''} ${stage === 'price-green' ? 'good' : ''}`;
             button.append(elem('strong', '', formatN(count)), elem('small', '', label));
-            button.title = isCategoryCount ? 'Đếm theo Goods ID duy nhất' : 'Đếm theo số dòng SKU';
+            button.title = 'Đếm theo số dòng SKU';
             button.addEventListener('click', () => { sellerOpsStage = stage; sellerOpsPage = 1; $('ops-stage-filter').value = stage; renderSellerOperations(); });
             metrics.append(button);
         }
         metrics.hidden = false;
         txt('ops-count', `${formatN(rows.length)} hiển thị / ${formatN(allRows.length)} dòng SKU/Seller · ${formatN(new Set(allRows.map(p => p.goodsId)).size)} Goods ID`);
         txt('ops-pages', `${snap.pagesScanned} trang Seller`);
-        txt('ops-substatus', isCategoryCount ? 'Danh mục: đếm Goods ID duy nhất' : `${snap.operation === 'price' ? 'Giá' : 'Tồn kho'}: đếm trạng thái theo SKU`);
+        txt('ops-substatus', 'Giá: đếm trạng thái theo SKU');
         txt('ops-price-status', `Giá Base tích xanh: ${allRows.filter(p => p.priceApproved).length} · Còn lại: ${allRows.filter(p => !p.priceApproved).length}`);
         $('seller-ops-summary').hidden = false;
         txt('ops-page-note', `Shop ${selectedSellerMall()?.shopLabel ?? 'Chưa rõ'} · Mall ${snap.sellerMallId} (đọc từ Temu) · Tab ${snap.tabId} · ${snap.view} · ${new Date(snap.capturedAt).toLocaleString()} · Chỉ đọc. Bộ lọc không chỉnh sửa sản phẩm.`);
@@ -987,51 +997,38 @@ async function runInitialSellerScan(view = 'Incomplete') {
         throw error;
     }
 }
-async function runSellerOperations(operation) {
-    if (operation === 'price' && (0, price_update_ui_1.priceQueueLocksSeller)(latest.priceUpdate)) {
-        displaySavedPriceUpdate();
-        return;
-    }
-    if ((0, price_update_ui_1.priceQueueLocksSeller)(latest.priceUpdate))
-        throw new Error('Hàng đợi giá đang giữ phiên Seller. Hãy xử lý hàng đợi trước khi quét chức năng khác.');
-    clearSellerOperations();
+async function runSellerOperations() {
     const tab = selectedSellerTab(), currentMall = selectedSellerMall();
     if (!tab || !currentMall)
-        throw new Error('Chưa xác định được Mall ID. Mở Seller Products rồi bấm Đồng bộ shop.');
+        throw new Error('Không xác định được Seller Mall ID. Mở Seller Products rồi bấm Đồng bộ shop.');
     const { id: tabId, windowId } = tab, shopMall = currentMall.sellerMallId;
-    const view = operation === 'category' ? 'Incomplete' : 'Inactive';
-    txt('seller-ops-status', `Đang đọc ${view} của ${currentMall.shopLabel} · Mall ${shopMall}...`);
+    txt('seller-ops-status', `Đang đọc Inactive của ${currentMall.shopLabel} · Mall ${shopMall}...`);
     try {
-        const result = await send({ type: 'SELLER_OP_SCAN', tabId, windowId, sellerMallId: shopMall, operation });
+        const result = await send({ type: 'SELLER_OP_SCAN', tabId, windowId, sellerMallId: shopMall, operation: 'price' });
         if (!result.sellerOperations?.complete)
             throw new Error('Chưa có kết quả quét Seller đầy đủ.');
-        // A closed tab can be replaced by a new tab that has the identical Mall ID.
-        // Re-sample the live Temu page before displaying any recovered rows.
+        // A closed tab can be replaced by another verified tab of the same Mall.
         if (result.sellerOperations.tabId !== tabId)
             await loadSellerTabs();
-        if (selectedSellerMall()?.sellerMallId !== shopMall ||
-            selectedSellerTab()?.id !== result.sellerOperations.tabId)
+        if (selectedSellerMall()?.sellerMallId !== shopMall || selectedSellerTab()?.id !== result.sellerOperations.tabId)
             throw new Error('Shop hoặc tab Seller đã đổi trong lúc quét. Kết quả được từ chối để bảo vệ dữ liệu.');
         sellerOpsSnapshot = result.sellerOperations;
         sellerOpsPage = 1;
         sellerOpsStage = '';
         sellerOpsQuery = '';
-        if (operation === 'price') {
-            if (!result.priceUpdate?.plan || result.priceUpdate.plan.sellerMallId !== shopMall)
-                throw new Error('Chưa nhận được bản đối chiếu giá của đúng shop.');
-            latest.priceUpdate = result.priceUpdate;
-            synchronizePriceSelection();
-        }
-        updateOperationFilters(operation);
-        const button = operation === 'category' ? 'ops-category' : operation === 'price' ? 'ops-price' : 'ops-stock';
-        selectSellerAction(button);
+        if (!result.priceUpdate?.plan || result.priceUpdate.plan.sellerMallId !== shopMall)
+            throw new Error('Chưa nhận được bản đối chiếu giá của đúng shop.');
+        latest.priceUpdate = result.priceUpdate;
+        synchronizePriceSelection();
+        updateOperationFilters();
+        selectSellerAction('ops-price');
         renderSellerOperations();
-        txt('seller-ops-status', `${operation === 'category' ? 'Chỉnh sửa danh mục' : operation === 'price' ? 'Cập nhật giá' : 'Cập nhật tồn kho'} · ${formatN(new Set(sellerOpsSnapshot.products.map(p => p.goodsId)).size)} Goods ID · ${sellerOpsSnapshot.pagesScanned} trang.`);
+        txt('seller-ops-status', `Cập nhật giá · ${formatN(new Set(sellerOpsSnapshot.products.map(p => p.goodsId)).size)} Goods ID · ${sellerOpsSnapshot.pagesScanned} trang.`);
         $('seller-ops-status').className = 'seller-ops-status success';
         message(`${currentMall.shopLabel}: đã tải ${sellerOpsSnapshot.products.length} dòng Seller.`, 'success');
     }
     catch (error) {
-        clearSellerOperations(`Seller ${view} quét lỗi: ${error instanceof Error ? error.message : String(error)}.`);
+        clearSellerOperations(`Seller Inactive quét lỗi: ${error instanceof Error ? error.message : String(error)}.`);
         $('seller-ops-status').className = 'seller-ops-status error';
         throw error;
     }
@@ -1172,8 +1169,7 @@ function wire() {
     // show the checkpoint without modifying its target snapshot.
     $('ops-initial').addEventListener('click', () => { void action(() => openInitialListing('Incomplete')); });
     $('ops-inactive-edit').addEventListener('click', () => { void action(() => openInitialListing('Inactive')); });
-    for (const [button, operation] of [['ops-category', 'category'], ['ops-price', 'price'], ['ops-stock', 'stock']])
-        $(button).addEventListener('click', () => { sellerWorkspaceChosenByUser = true; void action(() => runSellerOperations(operation)); });
+    $('ops-price').addEventListener('click', () => { sellerWorkspaceChosenByUser = true; void action(() => runSellerOperations()); });
     $('price-update-start').addEventListener('click', () => {
         void action(async () => {
             const state = latest.priceUpdate, plan = (0, price_update_ui_1.pricePlanForMall)(state, sellerMallId);
@@ -1337,6 +1333,11 @@ function wire() {
     $('export-log').addEventListener('click', () => { void action(async () => { const r = await send({ type: 'EXPORT_LOG' }); download(r.log ?? '{}', `temu-listing-log-${new Date().toISOString().slice(0, 10)}.json`); }); });
 }
 async function main() {
+    galleryManager = (0, gallery_manager_1.attachGalleryManager)(async (key, urls, mainUrl) => {
+        await send({ type: 'SAVE_IMAGE_SELECTION', sourceKey: key, includedUrls: urls, mainUrl });
+        await refresh();
+        message('Đã lưu bộ ảnh sử dụng cho Listing. Main Image đã cập nhật.', 'success');
+    });
     wire();
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes[competitor_1.COMPETITOR_PRICING_SETTINGS_KEY])
@@ -1397,66 +1398,25 @@ exports.SELLER_WORKFLOW_OPTIONS = exports.SELLER_WORKFLOW_LABELS = void 0;
 exports.sellerWorkflowStage = sellerWorkflowStage;
 exports.workflowCounts = workflowCounts;
 exports.filterSellerWorkflow = filterSellerWorkflow;
-function sellerWorkflowStage(row, operation) {
-    if (operation === 'category') {
-        switch (row.categoryReadiness?.status) {
-            case 'ready': return 'category-ready';
-            case 'waiting': return 'initial-review';
-            case 'not-listed': return 'untracked';
-            default: return 'needs-verification';
-        }
-    }
-    if (operation === 'price')
-        return row.priceApproved ? 'price-green' : 'price-not-green';
-    if (!row.priceApproved)
-        return 'stock-price-not-green';
-    if (!/^\d[\d,]*$/.test(row.quantity))
-        return 'stock-unknown-quantity';
-    return Number(row.quantity.replace(/,/g, '')) === 0 ? 'stock-candidate' : 'stock-has-quantity';
-}
 exports.SELLER_WORKFLOW_LABELS = {
-    'category-ready': 'Sẵn sàng sửa danh mục',
-    'initial-review': 'Đang duyệt / Chờ Temu',
-    'untracked': 'Có thể là item mồi / Chưa theo dõi',
-    'needs-verification': 'Cần xác minh',
     'price-green': 'Giá Base tích xanh / Kiểm tra giá đích',
-    'price-not-green': 'Giá Base chưa tích xanh / Cần kiểm tra',
-    'stock-candidate': 'Hết hàng / Giá Base tích xanh',
-    'stock-unknown-quantity': 'Không đọc được số lượng',
-    'stock-has-quantity': 'Đã có tồn kho',
-    'stock-price-not-green': 'Chờ giá Base tích xanh'
+    'price-not-green': 'Giá Base chưa tích xanh / Cần kiểm tra'
 };
-exports.SELLER_WORKFLOW_OPTIONS = {
-    category: ['category-ready', 'initial-review', 'untracked', 'needs-verification'],
-    price: ['price-green', 'price-not-green'],
-    stock: ['stock-candidate', 'stock-price-not-green', 'stock-unknown-quantity', 'stock-has-quantity']
-};
-/** Count unique Goods IDs for category; individual SKU rows for price/stock.
- * If one Goods has mixed SKU signals, the worst/ambiguous state wins. */
-function workflowCounts(rows, operation) {
-    const values = {};
-    if (operation === 'category') {
-        const groups = new Map();
-        for (const row of rows) {
-            const s = groups.get(row.goodsId) ?? new Set();
-            s.add(sellerWorkflowStage(row, operation));
-            groups.set(row.goodsId, s);
-        }
-        for (const stages of groups.values()) {
-            const stage = stages.size === 1 ? [...stages][0] : 'needs-verification';
-            values[stage] = (values[stage] ?? 0) + 1;
-        }
-    }
-    else
-        for (const row of rows) {
-            const stage = sellerWorkflowStage(row, operation);
-            values[stage] = (values[stage] ?? 0) + 1;
-        }
-    return values;
+exports.SELLER_WORKFLOW_OPTIONS = ['price-green', 'price-not-green'];
+function sellerWorkflowStage(row) {
+    return row.priceApproved ? 'price-green' : 'price-not-green';
 }
-function filterSellerWorkflow(rows, operation, stage, query) {
+function workflowCounts(rows) {
+    const counts = {};
+    for (const row of rows) {
+        const stage = sellerWorkflowStage(row);
+        counts[stage] = (counts[stage] ?? 0) + 1;
+    }
+    return counts;
+}
+function filterSellerWorkflow(rows, stage, query) {
     const needle = query.trim().toLocaleLowerCase('en-US');
-    return rows.filter(row => (!stage || sellerWorkflowStage(row, operation) === stage) &&
+    return rows.filter(row => (!stage || sellerWorkflowStage(row) === stage) &&
         (!needle || [row.goodsId, row.productTitle, row.category, ...row.skuIds].some(s => s.toLocaleLowerCase('en-US').includes(needle))));
 }
 
@@ -1465,7 +1425,7 @@ function filterSellerWorkflow(rows, operation, stage, query) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.STEP_LABELS = exports.LOCAL_ROOT_KEY = exports.DB_VERSION = exports.DB_NAME = exports.DEFAULT_SELLER_MALL_ID = exports.MAX_TITLE_LENGTH = exports.MIN_IMAGE_EDGE = exports.MAX_IMAGE_BYTES = exports.TEMU_ORIGIN = exports.IMAGES_PER_ITEM = exports.DEFAULT_TIMING = exports.STATE_KEY = exports.APP_VERSION = void 0;
-exports.APP_VERSION = '1.3.24';
+exports.APP_VERSION = '1.3.27';
 exports.STATE_KEY = 'topSalesManagerStateV1';
 exports.DEFAULT_TIMING = { stepDelayMs: 3_000, itemDelayMs: 5_000 };
 exports.IMAGES_PER_ITEM = 1;
@@ -1489,7 +1449,6 @@ exports.STEP_LABELS = {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SCAN_STATE_VI = exports.ITEM_STATE_VI = exports.QUEUE_STATE_VI = void 0;
 exports.issueVi = issueVi;
-exports.categoryReasonVi = categoryReasonVi;
 exports.noticeVi = noticeVi;
 /** Vietnamese UI presentation only. Technical protocol codes, page selectors,
  * Mall/Goods/SKU identities and persisted data values are never translated. */
@@ -1566,31 +1525,6 @@ function issueVi(code, detail) {
     // Preserve diagnostic code; never invent a successful result from a raw error.
     const goods = detail?.match(/\bGoods ID\s*(\d{10,40})\b/i)?.[1];
     return `${key}: Đã xảy ra lỗi trong quá trình xử lý${goods ? ` (Goods ID ${goods})` : ''}. Xem Nhật ký chẩn đoán để biết chi tiết.`;
-}
-function categoryReasonVi(reason) {
-    if (!reason)
-        return 'Không đủ dữ liệu để xác minh trạng thái danh mục.';
-    if (reason.includes('No confirmed Initial Listing'))
-        return 'Chưa có bằng chứng Submit của Initial Listing cho Goods ID này trong shop hiện tại.';
-    if (reason.includes('legacy or unverified'))
-        return 'Chỉ có lịch sử cũ hoặc chưa xác nhận; không tự coi là đã chỉnh sửa.';
-    if (reason.includes('more than one confirmed'))
-        return 'Có nhiều bản ghi Submit trỏ đến cùng Goods ID; cần đối chiếu thủ công.';
-    if (reason.includes('still reviewing'))
-        return 'Temu vẫn đang duyệt sản phẩm (In process).';
-    if (reason.includes('not in the expected'))
-        return 'Trạng thái chưa phải Incomplete / Product to be completed.';
-    if (reason.includes('no verified green'))
-        return 'Giá Base chưa xác nhận tích xanh.';
-    if (reason.includes('Saved submitted title'))
-        return 'Thiếu tiêu đề đã Submit hoặc tiêu đề Seller đầy đủ để đối chiếu.';
-    if (reason.includes('Seller title does not match'))
-        return 'Tiêu đề Seller không trùng tiêu đề đã Submit. Có thể chưa duyệt xong hoặc có thay đổi.';
-    if (reason.includes('SKU variants'))
-        return 'Các biến thể trong cùng Goods ID không thống nhất trạng thái; cần kiểm tra.';
-    if (reason.includes('Confirmed Initial Listing'))
-        return 'Đã xác nhận Submit và đối chiếu tiêu đề, trạng thái cùng giá Base tích xanh.';
-    return 'Cần kiểm tra thêm lịch sử Submit và trạng thái Seller trước khi xử lý danh mục.';
 }
 /** Only the Dashboard presentation is localized. Queue checkpoints and
  * technical protocol values retain their original stable English values. */
@@ -2025,6 +1959,424 @@ function initialQueueOverlayByGoodsId(targets, state, mallId) {
 12:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.attachGalleryManager = attachGalleryManager;
+const product_merge_1 = require("../database/product-merge");
+const paths_1 = require("../assets/paths");
+const $ = (id) => document.getElementById(id);
+const node = (tag, cls, text) => {
+    const value = document.createElement(tag);
+    if (cls)
+        value.className = cls;
+    if (text !== undefined)
+        value.textContent = text;
+    return value;
+};
+/** A single reusable editor in Product Library. No separate image DB or listing queue. */
+function attachGalleryManager(save) {
+    let product;
+    let all = [];
+    let selected = new Set();
+    let main = '';
+    let saving = false;
+    const wrapper = $('image-gallery-modal');
+    const grid = $('image-gallery-grid');
+    const info = $('image-gallery-info');
+    const status = $('image-gallery-status');
+    const saveButton = $('image-gallery-save');
+    function update() {
+        grid.replaceChildren();
+        if (!product)
+            return;
+        for (let index = 0; index < all.length; index++) {
+            const url = all[index], included = selected.has(url), isMain = main === url;
+            const cell = node('article', `gallery-tile${included ? '' : ' excluded'}${isMain ? ' main-image' : ''}`);
+            const image = document.createElement('img');
+            image.alt = `Ảnh sản phẩm ${index + 1}`;
+            image.loading = 'lazy';
+            image.referrerPolicy = 'no-referrer';
+            try {
+                image.src = (0, paths_1.validateImageUrl)(url).href;
+            }
+            catch { /* No untrusted protocols. */ }
+            const head = node('div', 'gallery-tile-heading');
+            head.append(node('span', 'gallery-index-label', `Ảnh ${index + 1}`));
+            if (isMain)
+                head.append(node('span', 'gallery-main-label', 'Main image'));
+            const actions = node('div', 'gallery-tile-actions');
+            const choose = document.createElement('button');
+            choose.type = 'button';
+            choose.className = 'gallery-main-button' + (isMain ? ' current' : '');
+            choose.textContent = isMain ? 'Ảnh chính' : included ? 'Chọn ảnh chính' : 'Đã loại';
+            choose.disabled = saving || !included || isMain;
+            choose.title = isMain ? 'Đây là ảnh chính hiện tại' : included ? 'Đặt ảnh này làm Main image khi listing' : 'Ảnh này đang bị loại khỏi bộ listing';
+            choose.addEventListener('click', () => { main = url; status.textContent = ''; update(); });
+            const include = document.createElement('button');
+            include.type = 'button';
+            include.className = 'gallery-icon-button' + (included ? ' remove' : ' restore');
+            include.innerHTML = included ? '&#128465;' : '&#8634;';
+            include.title = included ? 'Loại ảnh khỏi bộ Listing (có thể khôi phục)' : 'Khôi phục ảnh vào bộ Listing';
+            include.setAttribute('aria-label', `${included ? 'Loại' : 'Khôi phục'} ảnh ${index + 1}`);
+            include.disabled = saving || (included && selected.size === 1);
+            include.addEventListener('click', () => {
+                if (included) {
+                    selected.delete(url);
+                    if (main === url)
+                        main = all.find(x => selected.has(x)) ?? '';
+                }
+                else {
+                    selected.add(url);
+                    if (!main)
+                        main = url;
+                }
+                status.textContent = '';
+                update();
+            });
+            actions.append(choose, include);
+            cell.append(image, head, actions);
+            grid.append(cell);
+        }
+        info.textContent = `${selected.size} / ${all.length} ảnh được giữ · ${all.length - selected.size} ảnh đã loại`;
+        saveButton.disabled = saving || !main || selected.size === 0;
+    }
+    function close() { if (saving)
+        return; wrapper.hidden = true; product = undefined; }
+    $('image-gallery-close').addEventListener('click', close);
+    $('image-gallery-cancel').addEventListener('click', close);
+    $('image-gallery-restore').addEventListener('click', () => {
+        selected = new Set(all);
+        if (!selected.has(main))
+            main = all[0] ?? '';
+        status.textContent = '';
+        update();
+    });
+    saveButton.addEventListener('click', () => {
+        void (async () => {
+            if (!product || saving)
+                return;
+            saving = true;
+            status.textContent = 'Đang lưu lựa chọn ảnh…';
+            update();
+            try {
+                const urls = all.filter(url => selected.has(url));
+                await save(product.key, urls, main);
+                saving = false;
+                close();
+            }
+            catch (error) {
+                saving = false;
+                status.textContent = error instanceof Error ? error.message : String(error);
+                update();
+            }
+        })();
+    });
+    wrapper.addEventListener('click', event => { if (event.target === wrapper)
+        close(); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !wrapper.hidden)
+        close(); });
+    return { open(value) {
+            if (saving)
+                return;
+            product = value;
+            all = (0, product_merge_1.galleryForProduct)(value);
+            selected = new Set((0, product_merge_1.selectedGalleryForProduct)(value));
+            main = value.imageSelection?.mainUrl ?? value.imageUrl;
+            if (!selected.has(main))
+                main = all.find(x => selected.has(x)) ?? '';
+            $('image-gallery-title').textContent = value.title;
+            status.textContent = '';
+            wrapper.hidden = false;
+            update();
+            $('image-gallery-close').focus();
+        }, close };
+}
+
+},
+13:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.galleryForProduct = galleryForProduct;
+exports.selectedGalleryForProduct = selectedGalleryForProduct;
+exports.mergeProduct = mergeProduct;
+exports.withImageSelection = withImageSelection;
+const model_1 = require("../product-capture/model");
+const paths_1 = require("../assets/paths");
+function galleryForProduct(product) {
+    const all = (0, model_1.cleanGalleryUrls)(product.imageUrls ?? []);
+    if (product.imageUrl && !all.includes(product.imageUrl)) {
+        try {
+            (0, paths_1.validateImageUrl)(product.imageUrl);
+            all.push(product.imageUrl);
+        }
+        catch { /* Invalid legacy URL. */ }
+    }
+    return all;
+}
+function selectedGalleryForProduct(product) {
+    const all = galleryForProduct(product);
+    const chosen = product.imageSelection?.includedUrls;
+    if (!chosen)
+        return all;
+    const included = new Set(chosen);
+    return all.filter(url => included.has(url));
+}
+/** Converge both collectors into one existing Product record; selections are
+ * operator-owned, while the full gallery is additive and never loses images.
+ * A later shop scan cannot reset a deliberately selected Main Image or Base.
+ */
+function mergeProduct(existing, incoming) {
+    if (!existing)
+        return { ...incoming, imageUrls: galleryForProduct(incoming) };
+    const newerCapture = incoming.captureMethod === 'product-detail';
+    // For an older card-only scan (one thumbnail), the detailed gallery is
+    // authoritative. Do not carry an unrelated/stale thumbnail into the 6 photos.
+    const legacyCardOnly = newerCapture && !existing.imageSelection && !existing.captureMethod
+        && galleryForProduct(existing).length <= 1;
+    const gallery = legacyCardOnly ? [] : [...galleryForProduct(existing)];
+    for (const url of galleryForProduct(incoming))
+        if (!gallery.includes(url))
+            gallery.push(url);
+    const selected = existing.imageSelection;
+    const main = selected?.mainUrl && gallery.includes(selected.mainUrl)
+        ? selected.mainUrl
+        : newerCapture ? incoming.imageUrl : existing.imageUrl || incoming.imageUrl;
+    const imageUrl = main && gallery.includes(main) ? main : gallery[0] ?? '';
+    return {
+        ...existing,
+        ...incoming,
+        // A detail capture is not a shop scan: it must not erase historical rank or sold data.
+        scanId: newerCapture ? existing.scanId : incoming.scanId,
+        rank: newerCapture ? existing.rank : incoming.rank,
+        sold: newerCapture ? existing.sold : incoming.sold,
+        soldText: newerCapture ? existing.soldText : incoming.soldText,
+        scanMode: newerCapture ? existing.scanMode : incoming.scanMode,
+        scannedAt: newerCapture ? existing.scannedAt : incoming.scannedAt,
+        captureMethod: newerCapture ? 'product-detail' : existing.captureMethod,
+        capturedAt: newerCapture ? incoming.capturedAt : existing.capturedAt,
+        imageUrls: gallery,
+        imageSelection: selected,
+        imageUrl,
+        pricing: existing.pricing, usedAt: existing.usedAt, targetGoodsId: existing.targetGoodsId
+    };
+}
+function withImageSelection(product, includedUrls, mainUrl, now) {
+    const gallery = galleryForProduct(product);
+    if (!Array.isArray(includedUrls) || includedUrls.length > gallery.length || !includedUrls.every(x => typeof x === 'string'))
+        throw new Error('Danh sách ảnh đã chọn không hợp lệ.');
+    const chosen = new Set(includedUrls);
+    const selected = gallery.filter(url => chosen.has(url));
+    if (selected.length === 0 || chosen.size !== selected.length)
+        throw new Error('Cần giữ ít nhất một ảnh thuộc gallery sản phẩm.');
+    if (typeof mainUrl !== 'string' || !selected.includes(mainUrl))
+        throw new Error('Main Image phải là một ảnh đang được chọn.');
+    return { ...product, imageUrl: mainUrl, imageSelection: { includedUrls: selected, mainUrl, updatedAt: now } };
+}
+
+},
+14:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.detailGoodsId = detailGoodsId;
+exports.isTemuDetailPage = isTemuDetailPage;
+exports.cleanGalleryUrls = cleanGalleryUrls;
+exports.normalizeProductCapture = normalizeProductCapture;
+const errors_1 = require("../shared/errors");
+const models_1 = require("../database/models");
+const paths_1 = require("../assets/paths");
+const text = (value, length) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, length);
+const digits = (value) => text(value, 42);
+function detailGoodsId(url) {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' || !['temu.com', 'www.temu.com'].includes(parsed.hostname))
+            return '';
+        return parsed.pathname.match(/-g-(\d{1,40})\.html$/i)?.[1] ?? '';
+    }
+    catch {
+        return '';
+    }
+}
+function isTemuDetailPage(url) { return Boolean(detailGoodsId(url)); }
+function cleanGalleryUrls(input) {
+    if (!Array.isArray(input))
+        return [];
+    const result = [];
+    for (const value of input.slice(0, 120)) {
+        if (typeof value !== 'string' || value.length > 3000)
+            continue;
+        try {
+            const normalized = (0, paths_1.normalizeTemuProductImageUrl)(value);
+            const host = new URL(normalized).hostname.toLowerCase();
+            // Image data is provided by the public Temu page; do not permit arbitrary hosts.
+            if (!/^(?:img(?:-\d+|-eu(?:-\d+)?)?\.kwcdn\.com|img(?:-eu)?\.temucdn\.com)$/.test(host))
+                continue;
+            if (!result.includes(normalized))
+                result.push(normalized);
+            if (result.length >= 60)
+                break;
+        }
+        catch { /* Ignore invalid or non-raster content. */ }
+    }
+    return result;
+}
+function normalizeProductCapture(fields, realTabUrl, now = new Date().toISOString()) {
+    const goodsId = detailGoodsId(realTabUrl);
+    if (!goodsId || detailGoodsId(text(fields.pageUrl, 2048)) !== goodsId)
+        throw new errors_1.AppError('CAPTURE_PAGE_MISMATCH', 'Tab hiện tại không còn là trang chi tiết sản phẩm đã đọc. Hãy tải lại trang và Get lần nữa.');
+    if (digits(fields.goodsId) !== goodsId)
+        throw new errors_1.AppError('CAPTURE_GOODS_MISMATCH', 'Goods ID của trang và dữ liệu sản phẩm không khớp. Không lưu để tránh lấy nhầm sản phẩm.');
+    const mallId = digits(fields.mallId);
+    if (!/^\d{1,40}$/.test(mallId))
+        throw new errors_1.AppError('CAPTURE_MALL_MISSING', 'Không tìm thấy Mall ID đáng tin cậy trên trang sản phẩm.');
+    const shopName = text(fields.mallName, 150);
+    if (!shopName)
+        throw new errors_1.AppError('CAPTURE_SHOP_MISSING', 'Không tìm thấy tên shop bán sản phẩm.');
+    const title = text(fields.title, 2000);
+    if (!title)
+        throw new errors_1.AppError('CAPTURE_TITLE_MISSING', 'Chưa đọc được tên sản phẩm.');
+    const { price, priceText } = (0, models_1.normalizeVisiblePrice)(fields.priceText);
+    if (price === null)
+        throw new errors_1.AppError('CAPTURE_PRICE_MISSING', 'Chưa đọc được giá USD hợp lệ từ sản phẩm. Hãy kiểm tra biến thể và tải lại trang.');
+    const imageUrls = cleanGalleryUrls(fields.gallery);
+    if (!imageUrls.length)
+        throw new errors_1.AppError('CAPTURE_GALLERY_EMPTY', 'Không tìm thấy hình ảnh chính thuộc gallery sản phẩm.');
+    const productUrl = new URL(realTabUrl);
+    productUrl.search = '';
+    productUrl.hash = '';
+    return {
+        key: `${mallId}:${goodsId}`, mallId, sourceGoodsId: goodsId, shopName,
+        scanId: `capture-${crypto.randomUUID()}`, rank: 0, sold: 0, soldText: '',
+        title, imageUrl: imageUrls[0], imageUrls,
+        price, priceText, productUrl: productUrl.href, scannedAt: now,
+        captureMethod: 'product-detail', capturedAt: now
+    };
+}
+
+},
+15:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isTemuShopUrl = isTemuShopUrl;
+exports.pageMallId = pageMallId;
+exports.normalizeVisiblePrice = normalizeVisiblePrice;
+exports.normalizeScan = normalizeScan;
+exports.validateSelectionOrder = validateSelectionOrder;
+const errors_1 = require("../shared/errors");
+const paths_1 = require("../assets/paths");
+const scan_mode_1 = require("../scanner/scan-mode");
+function isTemuShopUrl(value) {
+    try {
+        const u = new URL(value);
+        return u.protocol === 'https:' && (u.hostname === 'temu.com' || u.hostname.endsWith('.temu.com')) && (u.pathname.endsWith('/mall.html') || /-m-\d+\.html$/i.test(u.pathname) || u.searchParams.has('mall_id'));
+    }
+    catch {
+        return false;
+    }
+}
+function pageMallId(value) {
+    try {
+        const u = new URL(value);
+        return u.searchParams.get('mall_id') || u.pathname.match(/-m-(\d+)\.html/i)?.[1] || '';
+    }
+    catch {
+        return '';
+    }
+}
+const trim = (input, max = 500) => String(input ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+/** Validate the USD price text supplied by the public product-card scanner.
+ * Never infer a price from another part of the card (e.g. market price).
+ */
+function normalizeVisiblePrice(input) {
+    const priceText = trim(input, 60);
+    if (!/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(priceText))
+        return { price: null, priceText: '' };
+    const price = Number(priceText.replace(/[$,\s]/g, ''));
+    return Number.isFinite(price) && price >= 0 ? { price, priceText } : { price: null, priceText: '' };
+}
+const https = (input) => {
+    try {
+        const u = new URL(String(input));
+        return u.protocol === 'https:' ? u.href : '';
+    }
+    catch {
+        return '';
+    }
+};
+function normalizeScan(raw, senderUrl) {
+    if (!isTemuShopUrl(senderUrl))
+        throw new errors_1.AppError('SCAN_ORIGIN_INVALID', 'Scan results must come from a Temu shop tab.');
+    const mallId = trim(raw.mallId, 40);
+    if (!/^\d{1,40}$/.test(mallId) || pageMallId(senderUrl) !== mallId)
+        throw new errors_1.AppError('SCAN_MALL_MISMATCH', 'The scan does not belong to the current Temu shop tab.');
+    if (raw.sortMode !== scan_mode_1.ACTIVE_SCAN_MODE)
+        throw new errors_1.AppError('SCAN_MODE_INVALID', 'Expected an All items research scan.');
+    const results = Array.isArray(raw.products) ? raw.products : [];
+    if (results.length > 15000)
+        throw new errors_1.AppError('SCAN_TOO_LARGE', 'Scan contains too many products.');
+    const scanId = typeof raw.scanId === 'string' && /^[0-9a-z-]{20,64}$/i.test(raw.scanId) ? raw.scanId : crypto.randomUUID();
+    const capturedAt = typeof raw.capturedAt === 'string' && Number.isFinite(Date.parse(raw.capturedAt)) ? raw.capturedAt : new Date().toISOString();
+    const shopName = trim(raw.shopName, 150) || `Mall ${mallId}`;
+    const products = [];
+    const keys = new Set();
+    for (const row of results) {
+        if (!row || typeof row !== 'object')
+            continue;
+        const p = row;
+        const sourceGoodsId = trim(p.goodsId, 40);
+        const sold = Number(p.sold);
+        if (!/^\d{1,40}$/.test(sourceGoodsId) || !Number.isFinite(sold) || sold < 0)
+            continue;
+        const title = trim(p.title, 2000);
+        const productUrl = https(p.productUrl);
+        const extractedImageUrl = https(p.imageUrl);
+        let imageUrl = extractedImageUrl;
+        if (extractedImageUrl) {
+            try {
+                imageUrl = (0, paths_1.normalizeTemuProductImageUrl)(extractedImageUrl);
+            }
+            catch {
+                imageUrl = '';
+            }
+        }
+        if (!title || !productUrl || !/(^|\.)temu\.com$/i.test(new URL(productUrl).hostname))
+            continue;
+        const key = `${mallId}:${sourceGoodsId}`;
+        if (keys.has(key))
+            continue;
+        keys.add(key);
+        const { price, priceText } = normalizeVisiblePrice(p.priceText);
+        products.push({ key, mallId, sourceGoodsId, shopName, scanId, rank: Number(p.rank) || 0, sold, soldText: trim(p.soldText, 60), title, imageUrl, price, priceText, productUrl, scannedAt: capturedAt, scanMode: scan_mode_1.ACTIVE_SCAN_MODE });
+    }
+    const ordered = (0, scan_mode_1.sortScannedRows)(products);
+    ordered.forEach((p, i) => { p.rank = i + 1; });
+    if (!ordered.length)
+        throw new errors_1.AppError('NO_PRODUCTS', 'No shop products were found.');
+    const complete = raw.scanComplete !== false;
+    const warning = complete ? '' : trim(raw.scanWarning, 500) || 'See more did not finish; these scan results may be incomplete.';
+    return { session: { scanId, mallId, shopName, pageUrl: senderUrl, capturedAt, scanMode: scan_mode_1.ACTIVE_SCAN_MODE, productsCount: ordered.length, productsWithSold: ordered.filter(p => p.sold > 0).length, seeMoreClicks: Math.max(0, Math.min(1000, Number(raw.seeMoreClicks) || 0)), complete, warning }, products: ordered };
+}
+function validateSelectionOrder(products) {
+    if (new Set(products.map(p => p.key)).size !== products.length)
+        throw new errors_1.AppError('DUPLICATE_SOURCE', 'Duplicate products were selected.');
+    if (new Set(products.map(p => p.mallId)).size > 1)
+        throw new errors_1.AppError('MULTIPLE_SHOPS', 'Select products from one competitor shop at a time.');
+    return [...products]; // Dashboard sends a frozen priority order for this batch.
+}
+
+},
+16:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ACTIVE_SCAN_MODE = void 0;
+exports.sortScannedRows = sortScannedRows;
+exports.ACTIVE_SCAN_MODE = 'All items';
+function sortScannedRows(rows) {
+    return [...rows].sort((a, b) => a.rank - b.rank || a.sourceGoodsId.localeCompare(b.sourceGoodsId));
+}
+
+},
+17:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_LIBRARY_FILTERS = void 0;
 exports.readOptionalNumber = readOptionalNumber;
 exports.hasSold = hasSold;
@@ -2057,7 +2409,7 @@ function sortLibraryProducts(products, sort) {
             case 'sold_asc': return a.sold - b.sold || shopOrder(a, b);
             case 'price_asc': return (validPrice(a) ?? Infinity) - (validPrice(b) ?? Infinity) || shopOrder(a, b);
             case 'price_desc': return (validPrice(b) ?? -Infinity) - (validPrice(a) ?? -Infinity) || shopOrder(a, b);
-            case 'recent': return (Date.parse(b.scannedAt) || 0) - (Date.parse(a.scannedAt) || 0) || shopOrder(a, b);
+            case 'recent': return (Date.parse(b.capturedAt ?? b.scannedAt) || 0) - (Date.parse(a.capturedAt ?? a.scannedAt) || 0) || shopOrder(a, b);
             case 'shop_order':
             default: return shopOrder(a, b);
         }
@@ -2093,7 +2445,7 @@ function filterLibraryProducts(products, f, submittedIds) {
 }
 
 }};
-const deps={"0":{"../seller/operations-workflow":1,"../shared/config":2,"../shared/ui-vi":3,"../assets/paths":4,"../pricing/competitor":6,"./price-update-ui":7,"./pagination":8,"./seller-session-selection":9,"./initial-target-preview":10,"./initial-queue-overlay":11,"../library/filter-sort":12},"1":{},"2":{},"3":{},"4":{"../shared/errors":5},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{},"11":{},"12":{}};
+const deps={"0":{"../seller/operations-workflow":1,"../shared/config":2,"../shared/ui-vi":3,"../assets/paths":4,"../pricing/competitor":6,"./price-update-ui":7,"./pagination":8,"./seller-session-selection":9,"./initial-target-preview":10,"./initial-queue-overlay":11,"./gallery-manager":12,"../database/product-merge":13,"../library/filter-sort":17},"1":{},"2":{},"3":{},"4":{"../shared/errors":5},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{},"11":{},"12":{"../database/product-merge":13,"../assets/paths":4},"13":{"../product-capture/model":14,"../assets/paths":4},"14":{"../shared/errors":5,"../database/models":15,"../assets/paths":4},"15":{"../shared/errors":5,"../assets/paths":4,"../scanner/scan-mode":16},"16":{},"17":{}};
 const cache={};
 function load(id){if(cache[id])return cache[id].exports;const m={exports:{}};cache[id]=m;modules[id]((s)=>{const dep=deps[id][s];if(dep===undefined)throw Error('Missing module '+s);return load(dep);},m,m.exports);return m.exports;}
 load(0);

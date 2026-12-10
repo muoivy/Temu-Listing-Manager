@@ -110,7 +110,7 @@ test('Actual Dashboard restores one price table, preserves selection through pol
     const start=commands.find(command=>command.type==='PRICE_UPDATE_START');
     assert.deepEqual(start.itemIds,['2']);assert.equal(start.planId,'plan1');
     assert.equal(document.getElementById('start').disabled,true,'Initial Listing cannot start during price run');
-    assert.equal(document.getElementById('ops-stock').disabled,true);
+    assert.equal(document.getElementById('ops-inactive-edit').disabled,true);
     assert.equal(table.querySelector('[data-price-item-id="2"]').disabled,true);
     // A slow poll from before Start must not put the UI back into editable Ready state.
     stalePrice=state();const oldOverviewCount=commands.filter(command=>command.type==='OVERVIEW').length;periodic();

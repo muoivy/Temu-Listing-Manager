@@ -7,7 +7,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const engine_1 = require("./engine");
 const price_update_service_1 = require("./price-update-service");
 const seller_operations_1 = require("./seller-operations");
-const category_readiness_1 = require("../seller/category-readiness");
 const seller_mall_sync_1 = require("./seller-mall-sync");
 const tab_choice_1 = require("../seller/tab-choice");
 const scan_policy_1 = require("../seller/scan-policy");
@@ -15,6 +14,7 @@ const chrome_gateway_1 = require("./chrome-gateway");
 const log_1 = require("./log");
 const models_1 = require("../database/models");
 const indexed_db_1 = require("../database/indexed-db");
+const model_1 = require("../product-capture/model");
 const deletion_1 = require("../library/deletion");
 const history_1 = require("../listings/history");
 const config_1 = require("../shared/config");
@@ -308,10 +308,11 @@ async function route(command) {
             const state = await engine.snapshot();
             if (['Running', 'Pausing'].includes(state.status))
                 throw new errors_1.AppError('LISTING_RUN_ACTIVE', 'Pause the Initial Listing Queue before scanning Seller Operations in a Seller tab.');
-            // Only confirmed Initial Listing receipts may nominate Category candidates.
-            // Do not classify bait/pre-edit Seller rows by their status or green price alone.
-            if (command.operation === 'category' || command.operation === 'price')
-                await reconcileProductReceipts();
+            // Confirmed receipt mapping is required for Price Update. Reject removed
+            // operations before scanning so stale clients cannot invoke them.
+            if (command.operation !== 'price')
+                throw new errors_1.AppError('SELLER_OPERATION_INVALID', 'Only Base Price Update is supported.');
+            await reconcileProductReceipts();
             // A closed Products tab is replaceable. Restart the read from page 1
             // on another tab with a verified identical Mall; NEVER merge partial rows.
             let active = { ...command };
@@ -335,12 +336,7 @@ async function route(command) {
             }
             if (!snapshot)
                 throw new errors_1.AppError('SELLER_READ_INVALID', 'Không nhận được danh sách Seller hợp lệ.');
-            if (command.operation === 'price')
-                return { ok: true, sellerOperations: snapshot, priceUpdate: await priceUpdates.prepare(snapshot) };
-            if (command.operation !== 'category')
-                return { ok: true, sellerOperations: snapshot };
-            const [receipts, sourceProducts] = await Promise.all([(0, indexed_db_1.listingsForMall)(snapshot.sellerMallId), (0, indexed_db_1.productsAll)()]);
-            return { ok: true, sellerOperations: (0, category_readiness_1.annotateSellerCategoryReadiness)(snapshot, receipts, sourceProducts) };
+            return { ok: true, sellerOperations: snapshot, priceUpdate: await priceUpdates.prepare(snapshot) };
         }
         case 'SCAN_SHOP': return scanShop(command.tabId);
         case 'STOP_SCAN': return stopScan(command.tabId);
@@ -396,6 +392,9 @@ async function route(command) {
         case 'SET_SUGGESTED_BASE':
             await (0, indexed_db_1.saveSuggestedBaseOverride)(command.sourceKey, command.basePrice);
             return { ok: true, note: 'Suggested Base saved.' };
+        case 'SAVE_IMAGE_SELECTION':
+            await (0, indexed_db_1.saveImageSelection)(command.sourceKey, command.includedUrls, command.mainUrl);
+            return { ok: true, note: 'Đã lưu lựa chọn ảnh.' };
         case 'EXPORT_BACKUP': {
             const backup = JSON.parse(await (0, indexed_db_1.exportBackup)());
             backup.priceUpdate = await priceUpdates.engine.snapshot();
@@ -440,6 +439,20 @@ async function handleScanProgress(tabId, count, clicks) {
         message: `All Items: ${items} items read · See more ${seeMoreClicks} times. Scan continues...` });
     return { ok: true };
 }
+/** Only detail tabs show Get Product; elsewhere the original icon still opens Dashboard. */
+async function syncCapturePopup(tabId, url) {
+    try {
+        await chrome.action.setPopup({ tabId, popup: url && (0, model_1.isTemuDetailPage)(url) ? 'product-capture.html' : '' });
+    }
+    catch { /* The tab may have closed during navigation. */ }
+}
+chrome.tabs.onActivated.addListener(({ tabId }) => { void chrome.tabs.get(tabId).then(tab => syncCapturePopup(tabId, tab.url), () => undefined); });
+chrome.tabs.onUpdated.addListener((tabId, changes, tab) => {
+    if (changes.url !== undefined || changes.status === 'complete')
+        void syncCapturePopup(tabId, tab.url);
+});
+chrome.runtime.onStartup.addListener(() => { void chrome.tabs.query({}).then(tabs => Promise.all(tabs.filter(t => t.id !== undefined).map(t => syncCapturePopup(t.id, t.url))), () => undefined); });
+void chrome.tabs.query({}).then(tabs => Promise.all(tabs.filter(t => t.id !== undefined).map(t => syncCapturePopup(t.id, t.url))), () => undefined);
 chrome.action.onClicked.addListener(() => {
     void (async () => {
         const url = chrome.runtime.getURL('dashboard.html');
@@ -457,11 +470,27 @@ chrome.action.onClicked.addListener(() => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message !== 'object' || sender.id !== chrome.runtime.id || !('channel' in message) && !('type' in message))
         return false;
+    if (message.channel === 'top-sales-manager/product-capture') {
+        if (sender.url !== chrome.runtime.getURL('product-capture.html'))
+            return false;
+        const data = message;
+        if (data.type !== 'SAVE_CAPTURE' || !Number.isSafeInteger(data.tabId) || !data.fields)
+            return false;
+        void serialize(async () => {
+            const tab = await chrome.tabs.get(data.tabId);
+            if (!tab.url || !(0, model_1.isTemuDetailPage)(tab.url))
+                throw new errors_1.AppError('CAPTURE_TAB_INVALID', 'Tab sản phẩm không còn mở trên Temu.');
+            const product = (0, model_1.normalizeProductCapture)(data.fields, tab.url);
+            const result = await (0, indexed_db_1.saveCapturedProduct)(product);
+            return { ok: true, result };
+        }).then(sendResponse, error => sendResponse({ ok: false, error: (0, errors_1.toIssue)(error) }));
+        return true;
+    }
     if (message.channel === 'top-sales-manager/dashboard') {
         if (sender.url !== chrome.runtime.getURL('dashboard.html') || !sender.tab)
             return false;
         const request = message;
-        const valid = ['PRICE_UPDATE_STATE', 'PRICE_UPDATE_START', 'PRICE_UPDATE_PAUSE', 'PRICE_UPDATE_RESUME', 'PRICE_UPDATE_RETRY', 'PRICE_UPDATE_CHECK', 'PRICE_UPDATE_RESET', 'OVERVIEW', 'SHOP_TABS', 'SELLER_OP_TABS', 'SELLER_OP_SCAN', 'SCAN_SHOP', 'STOP_SCAN', 'SCAN_SELLER', 'CREATE_AND_START', 'PAUSE', 'RESUME', 'RETRY', 'CHECK_RESULT', 'RESET_QUEUE', 'SET_TIMING', 'EXPORT_BACKUP', 'EXPORT_LOG', 'SET_SUGGESTED_BASE', 'DELETE_LIBRARY_PRODUCTS'];
+        const valid = ['PRICE_UPDATE_STATE', 'PRICE_UPDATE_START', 'PRICE_UPDATE_PAUSE', 'PRICE_UPDATE_RESUME', 'PRICE_UPDATE_RETRY', 'PRICE_UPDATE_CHECK', 'PRICE_UPDATE_RESET', 'OVERVIEW', 'SHOP_TABS', 'SELLER_OP_TABS', 'SELLER_OP_SCAN', 'SCAN_SHOP', 'STOP_SCAN', 'SCAN_SELLER', 'CREATE_AND_START', 'PAUSE', 'RESUME', 'RETRY', 'CHECK_RESULT', 'RESET_QUEUE', 'SET_TIMING', 'EXPORT_BACKUP', 'EXPORT_LOG', 'SET_SUGGESTED_BASE', 'SAVE_IMAGE_SELECTION', 'DELETE_LIBRARY_PRODUCTS'];
         if (!request.command || !valid.includes(request.command.type))
             return false;
         void serialize(() => route(request.command)).then(sendResponse, error => sendResponse({ ok: false, error: (0, errors_1.toIssue)(error) }));
@@ -1317,7 +1346,7 @@ async function writeState(state) { await chrome.storage.local.set({ [config_1.ST
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.STEP_LABELS = exports.LOCAL_ROOT_KEY = exports.DB_VERSION = exports.DB_NAME = exports.DEFAULT_SELLER_MALL_ID = exports.MAX_TITLE_LENGTH = exports.MIN_IMAGE_EDGE = exports.MAX_IMAGE_BYTES = exports.TEMU_ORIGIN = exports.IMAGES_PER_ITEM = exports.DEFAULT_TIMING = exports.STATE_KEY = exports.APP_VERSION = void 0;
-exports.APP_VERSION = '1.3.24';
+exports.APP_VERSION = '1.3.27';
 exports.STATE_KEY = 'topSalesManagerStateV1';
 exports.DEFAULT_TIMING = { stepDelayMs: 3_000, itemDelayMs: 5_000 };
 exports.IMAGES_PER_ITEM = 1;
@@ -1648,7 +1677,7 @@ exports.PriceUpdateEngine = void 0;
 /** Independent, durable Inactive price queue. Seller listing/editor queues are
  * never reused as price receipts. Every server-write intent precedes its click. */
 const errors_1 = require("../shared/errors");
-const category_readiness_1 = require("../seller/category-readiness");
+const title_normalize_1 = require("../seller/title-normalize");
 const competitor_1 = require("../pricing/competitor");
 const copy = (value) => structuredClone(value);
 const validId = (v) => typeof v === 'string' && /^\d{1,40}$/.test(v);
@@ -1680,7 +1709,7 @@ function validatePlan(plan) {
 }
 function targetFor(plan, item) {
     if (!validId(item.goodsId) || !validId(item.skuId) || item.skuIds.length !== 1 || item.skuIds[0] !== item.skuId
-        || !item.sourceKey || !(0, category_readiness_1.normalizedListingTitle)(item.productTitle) || !validPrice(item.oldBasePrice) || !validPrice(item.newBasePrice))
+        || !item.sourceKey || !(0, title_normalize_1.normalizedListingTitle)(item.productTitle) || !validPrice(item.oldBasePrice) || !validPrice(item.newBasePrice))
         throw new errors_1.AppError('PRICE_TARGET_INVALID', 'Chưa đủ Goods ID, SKU ID, nguồn và giá để cập nhật.');
     return { sellerMallId: plan.sellerMallId, goodsId: item.goodsId, skuId: item.skuId, sourceKey: item.sourceKey,
         productTitle: item.productTitle, oldBasePrice: item.oldBasePrice, newBasePrice: item.newBasePrice };
@@ -1689,7 +1718,7 @@ function evidenceFor(target, evidence) {
     if (!evidence || !['processing-popup', 'current-price'].includes(evidence.kind)
         || evidence.sellerMallId !== target.sellerMallId || evidence.goodsId !== target.goodsId || evidence.skuId !== target.skuId
         || evidence.oldBasePrice !== target.oldBasePrice || evidence.newBasePrice !== target.newBasePrice
-        || (0, category_readiness_1.normalizedListingTitle)(evidence.productTitle) !== (0, category_readiness_1.normalizedListingTitle)(target.productTitle)
+        || (0, title_normalize_1.normalizedListingTitle)(evidence.productTitle) !== (0, title_normalize_1.normalizedListingTitle)(target.productTitle)
         || !Number.isFinite(Date.parse(evidence.observedAt)) || typeof evidence.text !== 'string' || !evidence.text.trim())
         throw new errors_1.AppError('PRICE_EVIDENCE_MISMATCH', 'Thông báo kết quả không khớp đúng shop, sản phẩm, SKU và giá đã gửi.');
     return copy(evidence);
@@ -2112,99 +2141,11 @@ exports.PriceUpdateEngine = PriceUpdateEngine;
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.normalizedListingTitle = normalizedListingTitle;
-exports.categoryReadinessForRow = categoryReadinessForRow;
-exports.annotateSellerCategoryReadiness = annotateSellerCategoryReadiness;
-exports.readyCategoryGoodsIds = readyCategoryGoodsIds;
-const validGoodsId = (id) => /^\d{1,40}$/.test(id);
 /** Normalize only display/punctuation differences; do not use fuzzy titles,
  * partial matches, product-category similarity, or machine-generated guesses. */
 function normalizedListingTitle(text) {
     return text.normalize('NFKC').toLocaleLowerCase('en-US')
         .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
-}
-/** A Target Goods ID is NOT a competitor Source Goods ID. The ledger is the
- * only durable bridge between them, scoped to an explicit Seller Mall ID.
- * Legacy 'usedAt' imports are excluded because they may lack a confirmed Submit.
- */
-function evaluateCategoryReadiness(row, matching, sourceTitleForKey) {
-    const confirmed = matching.filter(r => r.legacyImported === false &&
-        Number.isFinite(Date.parse(r.submittedAt)));
-    if (!confirmed.length && row.substatus === 'In process')
-        return { status: 'verify', reason: 'Seller is In process but no confirmed Initial Listing receipt is available for this Mall. Cannot classify as an unedited bait item.' };
-    if (!confirmed.length)
-        return { status: 'not-listed', reason: matching.length
-                ? 'Only a legacy or unverified listing record was found. Confirmed Initial Listing evidence is required.'
-                : 'No confirmed Initial Listing submission for this Goods ID in the selected Seller Mall.' };
-    if (confirmed.length !== 1)
-        return { status: 'verify', reason: 'More than one confirmed Initial Listing record points to this Seller Goods ID. Review the mapping manually.' };
-    const receipt = confirmed[0];
-    const trace = { sourceGoodsId: receipt.sourceGoodsId, submittedAt: receipt.submittedAt };
-    if (row.status === 'Incomplete' && row.substatus === 'In process')
-        return { ...trace, status: 'waiting', reason: 'Temu is still reviewing the Initial Listing update (In process).' };
-    if (row.status !== 'Incomplete' || row.substatus !== 'Product to be completed')
-        return { ...trace, status: 'verify', reason: 'Seller is not in the expected Incomplete / Product to be completed state.' };
-    if (!row.priceApproved)
-        return { ...trace, status: 'verify', reason: 'Base Price has no verified green check. This item is not automatically eligible.' };
-    const source = receipt.submittedTitle || sourceTitleForKey(receipt.sourceKey);
-    const expected = source ? normalizedListingTitle(source) : '';
-    const actual = normalizedListingTitle(row.productTitle);
-    if (!expected || !actual)
-        return { ...trace, status: 'verify', reason: 'Saved submitted title or full Seller title is unavailable. Review the item manually.' };
-    if (expected !== actual)
-        return { ...trace, status: 'verify', reason: 'Seller title does not match the title from Initial Listing. The update may be pending or different.' };
-    return { ...trace, status: 'ready', reason: 'Confirmed Initial Listing receipt and matching Seller title; Incomplete / Product to be completed with green Base Price. Verify the recommended category before future Submit.' };
-}
-function categoryReadinessForRow(row, sellerMallId, receipts, sources) {
-    return evaluateCategoryReadiness(row, receipts.filter(r => r.sellerMallId === sellerMallId &&
-        r.targetGoodsId === row.goodsId && validGoodsId(r.targetGoodsId)), key => sources.find(p => p.key === key)?.title);
-}
-/** Multi-variant SKUs have one Goods ID: Category is a Goods-level operation.
- * All rows for a Goods ID must agree; a mixed state is not automatically ready.
- */
-function annotateSellerCategoryReadiness(snapshot, receipts, sources) {
-    if (snapshot.operation !== 'category' || snapshot.view !== 'Incomplete')
-        return snapshot;
-    // Maps avoid O(rows × library/history) lookups on large multi-shop batches.
-    const byTarget = new Map();
-    const bySource = new Map(sources.map(p => [p.key, p.title]));
-    for (const receipt of receipts) {
-        if (receipt.sellerMallId !== snapshot.sellerMallId || !validGoodsId(receipt.targetGoodsId))
-            continue;
-        const group = byTarget.get(receipt.targetGoodsId) ?? [];
-        group.push(receipt);
-        byTarget.set(receipt.targetGoodsId, group);
-    }
-    const marked = snapshot.products.map(p => ({
-        ...p, categoryReadiness: evaluateCategoryReadiness(p, byTarget.get(p.goodsId) ?? [], key => bySource.get(key))
-    }));
-    const grouped = new Map();
-    for (const row of marked) {
-        const group = grouped.get(row.goodsId) ?? [];
-        group.push(row);
-        grouped.set(row.goodsId, group);
-    }
-    for (const rows of grouped.values()) {
-        if (rows.some(r => r.categoryReadiness.status === 'ready') && rows.some(r => r.categoryReadiness.status !== 'ready')) {
-            // Mixed per-SKU flags make the entire Goods ID ambiguous. Present one
-            // consistent goods-level status instead of double-counting variants.
-            for (const row of rows)
-                row.categoryReadiness = {
-                    ...row.categoryReadiness, status: 'verify', reason: 'SKU variants under this Goods ID have inconsistent review or title states.'
-                };
-        }
-    }
-    return { ...snapshot, products: marked };
-}
-/** When Category write automation is added, enqueue each Goods ID only once. */
-function readyCategoryGoodsIds(rows) {
-    const grouped = new Map();
-    for (const row of rows) {
-        const group = grouped.get(row.goodsId) ?? [];
-        group.push(row);
-        grouped.set(row.goodsId, group);
-    }
-    return [...grouped].filter(([, items]) => items.length > 0 && items.every(row => row.categoryReadiness?.status === 'ready'))
-        .map(([id]) => id);
 }
 
 },
@@ -3185,6 +3126,8 @@ function normalizeTemuProductImageUrl(value) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.databaseConnectionRevision = databaseConnectionRevision;
 exports.saveScan = saveScan;
+exports.saveCapturedProduct = saveCapturedProduct;
+exports.saveImageSelection = saveImageSelection;
 exports.productsAll = productsAll;
 exports.saveSuggestedBaseOverride = saveSuggestedBaseOverride;
 exports.deleteLibraryProducts = deleteLibraryProducts;
@@ -3198,6 +3141,7 @@ const config_1 = require("../shared/config");
 const errors_1 = require("../shared/errors");
 const history_1 = require("../listings/history");
 const competitor_1 = require("../pricing/competitor");
+const product_merge_1 = require("./product-merge");
 const PRODUCTS = 'products', SESSIONS = 'scanSessions', BATCHES = 'batches', LISTINGS = 'listingHistory';
 let connection;
 let activeDatabase;
@@ -3345,9 +3289,42 @@ async function saveScan(session, products) {
     const previous = await Promise.all(products.map(p => req(store.get(p.key))));
     for (let i = 0; i < products.length; i++) {
         const p = products[i], old = previous[i];
-        store.put({ ...p, usedAt: old?.usedAt, targetGoodsId: old?.targetGoodsId, pricing: old?.pricing });
+        store.put((0, product_merge_1.mergeProduct)(old, p));
     }
     tx.objectStore(SESSIONS).put(session);
+    await done;
+}
+/** Save one product from its detail page into the SAME products store as shop scans.
+ * The single read/write transaction prevents a capture/scan race overwriting
+ * image choices, manual Base or Submit metadata. */
+async function saveCapturedProduct(product) {
+    const tx = await beginTransaction(PRODUCTS, 'readwrite');
+    const done = finished(tx);
+    void done.catch(() => undefined);
+    const store = tx.objectStore(PRODUCTS);
+    const existing = await req(store.get(product.key));
+    store.put((0, product_merge_1.mergeProduct)(existing, product));
+    await done;
+    return existing ? 'updated' : 'added';
+}
+async function saveImageSelection(sourceKey, includedUrls, mainUrl) {
+    if (typeof sourceKey !== 'string' || sourceKey.length > 150 || !/^\d{1,40}:\d{1,40}$/.test(sourceKey))
+        throw new errors_1.AppError('SOURCE_KEY_INVALID', 'Khóa sản phẩm không hợp lệ.');
+    const tx = await beginTransaction(PRODUCTS, 'readwrite');
+    const done = finished(tx);
+    void done.catch(() => undefined);
+    const store = tx.objectStore(PRODUCTS);
+    const existing = await req(store.get(sourceKey));
+    if (!existing)
+        throw new errors_1.AppError('SOURCE_MISSING', 'Sản phẩm không còn trong Thư viện.');
+    let updated;
+    try {
+        updated = (0, product_merge_1.withImageSelection)(existing, includedUrls, mainUrl, new Date().toISOString());
+    }
+    catch (error) {
+        throw new errors_1.AppError('GALLERY_SELECTION_INVALID', error instanceof Error ? error.message : 'Bộ ảnh không hợp lệ.');
+    }
+    store.put(updated);
     await done;
 }
 async function productsAll() {
@@ -3454,364 +3431,165 @@ async function exportBackup() {
 20:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.parseSellerBasePrice = parseSellerBasePrice;
-exports.buildPriceUpdatePlan = buildPriceUpdatePlan;
-/** Build an inspectable price plan from the exact Initial Listing relationship.
- * A matching title alone never creates an association or authorizes a write. */
-const errors_1 = require("../shared/errors");
-const competitor_1 = require("../pricing/competitor");
-const category_readiness_1 = require("./category-readiness");
-const id = (value) => typeof value === 'string' && /^\d{1,40}$/.test(value);
-function parseSellerBasePrice(value) {
-    if (typeof value !== 'string' || !/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value.trim()))
-        return null;
-    const amount = Number(value.replace(/[$,\s]/g, ''));
-    return Number.isFinite(amount) && amount > 0 && amount <= 1_000_000 ? amount : null;
-}
-function buildPriceUpdatePlan(snapshot, receipts, sources, settings, priceReceipts = [], now = Date.now()) {
-    if (snapshot?.operation !== 'price' || snapshot.view !== 'Inactive' || !snapshot.complete || !snapshot.mallIdVerified
-        || !id(snapshot.sellerMallId) || !Number.isSafeInteger(snapshot.tabId) || snapshot.tabId <= 0
-        || !Number.isSafeInteger(snapshot.windowId) || snapshot.windowId < 0 || !Number.isFinite(Date.parse(snapshot.capturedAt)))
-        throw new errors_1.AppError('PRICE_SNAPSHOT_INVALID', 'Cần quét đầy đủ Inactive của shop đã xác minh trước khi lập bảng giá.');
-    if (!Number.isFinite(now) || Date.parse(snapshot.capturedAt) > now + 60_000)
-        throw new errors_1.AppError('PRICE_SNAPSHOT_INVALID', 'Thời điểm dữ liệu Seller không hợp lệ; hãy quét lại.');
-    const config = (0, competitor_1.validateCompetitorPricingSettings)(settings);
-    const byTarget = new Map(), bySource = new Map();
-    const goodsRows = new Map();
-    for (const r of receipts) {
-        if (r.sellerMallId !== snapshot.sellerMallId)
-            continue;
-        const group = byTarget.get(r.targetGoodsId) ?? [];
-        group.push(r);
-        byTarget.set(r.targetGoodsId, group);
-    }
-    for (const p of sources) {
-        const group = bySource.get(p.key) ?? [];
-        group.push(p);
-        bySource.set(p.key, group);
-    }
-    for (const row of snapshot.products)
-        goodsRows.set(row.goodsId, (goodsRows.get(row.goodsId) ?? 0) + 1);
-    const items = snapshot.products.map((row, index) => {
-        const skuId = row.skuIds.length === 1 ? row.skuIds[0] : '';
-        const item = { id: `${snapshot.sellerMallId}:${row.goodsId}:${skuId || 'NO_SKU'}:${index}`,
-            goodsId: row.goodsId, skuId, skuIds: [...row.skuIds], productTitle: row.productTitle,
-            oldBasePrice: parseSellerBasePrice(row.basePrice), newBasePrice: null, page: row.page,
-            status: 'blocked', reason: '', step: 'prepare', submitAttempted: false, confirmAttempted: false };
-        const block = (reason) => { item.reason = reason; return item; };
-        if (goodsRows.get(row.goodsId) !== 1 || row.skuIds.length > 1)
-            return block('Sản phẩm có nhiều SKU. Popup có thể áp giá cho các SKU cùng màu; cần xác minh nhóm trước khi tự cập nhật.');
-        if (!id(row.goodsId) || !id(skuId))
-            return block('Thiếu Goods ID hoặc SKU ID rõ ràng; chưa thể chọn đúng dòng giá.');
-        const links = byTarget.get(row.goodsId) ?? [];
-        if (!links.length)
-            return block('Chưa có liên kết Initial Listing đã xác nhận cho Goods ID này trong shop hiện tại.');
-        if (links.length !== 1)
-            return block('Có nhiều liên kết nguồn cùng trỏ tới Goods ID này; cần kiểm tra mapping.');
-        const link = links[0];
-        if (link.legacyImported !== false || !Number.isFinite(Date.parse(link.submittedAt)))
-            return block('Liên kết cũ hoặc chưa có bằng chứng Submit xác nhận; cần kiểm tra mapping.');
-        if (!id(link.sourceGoodsId) || !/^\d{1,40}:\d{1,40}$/.test(link.sourceKey)
-            || link.sourceKey.split(':')[1] !== link.sourceGoodsId)
-            return block('Khóa sản phẩm nguồn trong lịch sử không hợp lệ.');
-        item.sourceKey = link.sourceKey;
-        item.sourceGoodsId = link.sourceGoodsId;
-        const sourceRows = bySource.get(link.sourceKey) ?? [];
-        if (sourceRows.length !== 1)
-            return block(sourceRows.length ? 'Khóa nguồn bị trùng; cần kiểm tra Thư viện.' : 'Sản phẩm nguồn không còn trong Thư viện; chưa có Base để áp dụng.');
-        const source = sourceRows[0];
-        if (source.sourceGoodsId !== link.sourceGoodsId || source.key !== `${source.mallId}:${source.sourceGoodsId}`)
-            return block('Goods ID nguồn không khớp khóa đã lưu.');
-        const expected = (0, category_readiness_1.normalizedListingTitle)(link.submittedTitle || source.title);
-        if (!expected || !(0, category_readiness_1.normalizedListingTitle)(row.productTitle) || expected !== (0, category_readiness_1.normalizedListingTitle)(row.productTitle))
-            return block('Tên Seller khác tên đã Submit; kiểm tra sản phẩm trước khi cập nhật giá.');
+exports.galleryForProduct = galleryForProduct;
+exports.selectedGalleryForProduct = selectedGalleryForProduct;
+exports.mergeProduct = mergeProduct;
+exports.withImageSelection = withImageSelection;
+const model_1 = require("../product-capture/model");
+const paths_1 = require("../assets/paths");
+function galleryForProduct(product) {
+    const all = (0, model_1.cleanGalleryUrls)(product.imageUrls ?? []);
+    if (product.imageUrl && !all.includes(product.imageUrl)) {
         try {
-            const base = (0, competitor_1.basePriceForLibraryProduct)(source.price, source.pricing?.manualBasePrice, config);
-            item.newBasePrice = base.value;
-            if (base.origin !== 'missing')
-                item.priceOrigin = base.origin;
+            (0, paths_1.validateImageUrl)(product.imageUrl);
+            all.push(product.imageUrl);
         }
-        catch {
-            return block('Giá Base đề xuất không hợp lệ; kiểm tra giá nhập tay hoặc thiết lập tính giá.');
-        }
-        if (item.newBasePrice === null)
-            return block('Chưa có Giá Base đề xuất hợp lệ từ sản phẩm nguồn.');
-        if (row.status !== 'Inactive')
-            return block('Dòng Seller không ở trạng thái Inactive.');
-        if (item.oldBasePrice === null)
-            return block('Không đọc được một giá Base hiện tại hợp lệ.');
-        const previous = priceReceipts.filter(r => r.sellerMallId === snapshot.sellerMallId && r.goodsId === row.goodsId && r.skuId === skuId)
-            .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))[0];
-        if (previous && !(row.priceApproved && item.oldBasePrice === previous.newBasePrice)) {
-            item.status = 'pending';
-            item.reason = `Đã gửi giá $${previous.newBasePrice.toFixed(2)}; chờ Temu xử lý. Không gửi lặp.`;
-            return item;
-        }
-        if (!row.priceApproved || /in process|under review|pending review|reviewing/i.test(row.substatus))
-            return block('Giá Seller chưa có tích xanh hoặc đang chờ xử lý; kiểm tra trên Temu.');
-        if (item.oldBasePrice === item.newBasePrice) {
-            item.status = 'unchanged';
-            item.reason = 'Giá Seller đã bằng Giá Base đề xuất.';
-            return item;
-        }
-        item.status = 'ready';
-        item.reason = 'Đã khớp nguồn, shop và SKU; sẵn sàng gửi giá Base đề xuất.';
-        return item;
-    });
-    return { id: crypto.randomUUID(), sellerMallId: snapshot.sellerMallId, tabId: snapshot.tabId, windowId: snapshot.windowId,
-        capturedAt: snapshot.capturedAt, settings: { ...config }, items };
+        catch { /* Invalid legacy URL. */ }
+    }
+    return all;
+}
+function selectedGalleryForProduct(product) {
+    const all = galleryForProduct(product);
+    const chosen = product.imageSelection?.includedUrls;
+    if (!chosen)
+        return all;
+    const included = new Set(chosen);
+    return all.filter(url => included.has(url));
+}
+/** Converge both collectors into one existing Product record; selections are
+ * operator-owned, while the full gallery is additive and never loses images.
+ * A later shop scan cannot reset a deliberately selected Main Image or Base.
+ */
+function mergeProduct(existing, incoming) {
+    if (!existing)
+        return { ...incoming, imageUrls: galleryForProduct(incoming) };
+    const newerCapture = incoming.captureMethod === 'product-detail';
+    // For an older card-only scan (one thumbnail), the detailed gallery is
+    // authoritative. Do not carry an unrelated/stale thumbnail into the 6 photos.
+    const legacyCardOnly = newerCapture && !existing.imageSelection && !existing.captureMethod
+        && galleryForProduct(existing).length <= 1;
+    const gallery = legacyCardOnly ? [] : [...galleryForProduct(existing)];
+    for (const url of galleryForProduct(incoming))
+        if (!gallery.includes(url))
+            gallery.push(url);
+    const selected = existing.imageSelection;
+    const main = selected?.mainUrl && gallery.includes(selected.mainUrl)
+        ? selected.mainUrl
+        : newerCapture ? incoming.imageUrl : existing.imageUrl || incoming.imageUrl;
+    const imageUrl = main && gallery.includes(main) ? main : gallery[0] ?? '';
+    return {
+        ...existing,
+        ...incoming,
+        // A detail capture is not a shop scan: it must not erase historical rank or sold data.
+        scanId: newerCapture ? existing.scanId : incoming.scanId,
+        rank: newerCapture ? existing.rank : incoming.rank,
+        sold: newerCapture ? existing.sold : incoming.sold,
+        soldText: newerCapture ? existing.soldText : incoming.soldText,
+        scanMode: newerCapture ? existing.scanMode : incoming.scanMode,
+        scannedAt: newerCapture ? existing.scannedAt : incoming.scannedAt,
+        captureMethod: newerCapture ? 'product-detail' : existing.captureMethod,
+        capturedAt: newerCapture ? incoming.capturedAt : existing.capturedAt,
+        imageUrls: gallery,
+        imageSelection: selected,
+        imageUrl,
+        pricing: existing.pricing, usedAt: existing.usedAt, targetGoodsId: existing.targetGoodsId
+    };
+}
+function withImageSelection(product, includedUrls, mainUrl, now) {
+    const gallery = galleryForProduct(product);
+    if (!Array.isArray(includedUrls) || includedUrls.length > gallery.length || !includedUrls.every(x => typeof x === 'string'))
+        throw new Error('Danh sách ảnh đã chọn không hợp lệ.');
+    const chosen = new Set(includedUrls);
+    const selected = gallery.filter(url => chosen.has(url));
+    if (selected.length === 0 || chosen.size !== selected.length)
+        throw new Error('Cần giữ ít nhất một ảnh thuộc gallery sản phẩm.');
+    if (typeof mainUrl !== 'string' || !selected.includes(mainUrl))
+        throw new Error('Main Image phải là một ảnh đang được chọn.');
+    return { ...product, imageUrl: mainUrl, imageSelection: { includedUrls: selected, mainUrl, updatedAt: now } };
 }
 
 },
 21:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PRICE_UPDATE_STORAGE_KEY = void 0;
-exports.PRICE_UPDATE_STORAGE_KEY = 'topSalesManagerPriceUpdateStateV1';
+exports.detailGoodsId = detailGoodsId;
+exports.isTemuDetailPage = isTemuDetailPage;
+exports.cleanGalleryUrls = cleanGalleryUrls;
+exports.normalizeProductCapture = normalizeProductCapture;
+const errors_1 = require("../shared/errors");
+const models_1 = require("../database/models");
+const paths_1 = require("../assets/paths");
+const text = (value, length) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, length);
+const digits = (value) => text(value, 42);
+function detailGoodsId(url) {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' || !['temu.com', 'www.temu.com'].includes(parsed.hostname))
+            return '';
+        return parsed.pathname.match(/-g-(\d{1,40})\.html$/i)?.[1] ?? '';
+    }
+    catch {
+        return '';
+    }
+}
+function isTemuDetailPage(url) { return Boolean(detailGoodsId(url)); }
+function cleanGalleryUrls(input) {
+    if (!Array.isArray(input))
+        return [];
+    const result = [];
+    for (const value of input.slice(0, 120)) {
+        if (typeof value !== 'string' || value.length > 3000)
+            continue;
+        try {
+            const normalized = (0, paths_1.normalizeTemuProductImageUrl)(value);
+            const host = new URL(normalized).hostname.toLowerCase();
+            // Image data is provided by the public Temu page; do not permit arbitrary hosts.
+            if (!/^(?:img(?:-\d+|-eu(?:-\d+)?)?\.kwcdn\.com|img(?:-eu)?\.temucdn\.com)$/.test(host))
+                continue;
+            if (!result.includes(normalized))
+                result.push(normalized);
+            if (result.length >= 60)
+                break;
+        }
+        catch { /* Ignore invalid or non-raster content. */ }
+    }
+    return result;
+}
+function normalizeProductCapture(fields, realTabUrl, now = new Date().toISOString()) {
+    const goodsId = detailGoodsId(realTabUrl);
+    if (!goodsId || detailGoodsId(text(fields.pageUrl, 2048)) !== goodsId)
+        throw new errors_1.AppError('CAPTURE_PAGE_MISMATCH', 'Tab hiện tại không còn là trang chi tiết sản phẩm đã đọc. Hãy tải lại trang và Get lần nữa.');
+    if (digits(fields.goodsId) !== goodsId)
+        throw new errors_1.AppError('CAPTURE_GOODS_MISMATCH', 'Goods ID của trang và dữ liệu sản phẩm không khớp. Không lưu để tránh lấy nhầm sản phẩm.');
+    const mallId = digits(fields.mallId);
+    if (!/^\d{1,40}$/.test(mallId))
+        throw new errors_1.AppError('CAPTURE_MALL_MISSING', 'Không tìm thấy Mall ID đáng tin cậy trên trang sản phẩm.');
+    const shopName = text(fields.mallName, 150);
+    if (!shopName)
+        throw new errors_1.AppError('CAPTURE_SHOP_MISSING', 'Không tìm thấy tên shop bán sản phẩm.');
+    const title = text(fields.title, 2000);
+    if (!title)
+        throw new errors_1.AppError('CAPTURE_TITLE_MISSING', 'Chưa đọc được tên sản phẩm.');
+    const { price, priceText } = (0, models_1.normalizeVisiblePrice)(fields.priceText);
+    if (price === null)
+        throw new errors_1.AppError('CAPTURE_PRICE_MISSING', 'Chưa đọc được giá USD hợp lệ từ sản phẩm. Hãy kiểm tra biến thể và tải lại trang.');
+    const imageUrls = cleanGalleryUrls(fields.gallery);
+    if (!imageUrls.length)
+        throw new errors_1.AppError('CAPTURE_GALLERY_EMPTY', 'Không tìm thấy hình ảnh chính thuộc gallery sản phẩm.');
+    const productUrl = new URL(realTabUrl);
+    productUrl.search = '';
+    productUrl.hash = '';
+    return {
+        key: `${mallId}:${goodsId}`, mallId, sourceGoodsId: goodsId, shopName,
+        scanId: `capture-${crypto.randomUUID()}`, rank: 0, sold: 0, soldText: '',
+        title, imageUrl: imageUrls[0], imageUrls,
+        price, priceText, productUrl: productUrl.href, scannedAt: now,
+        captureMethod: 'product-detail', capturedAt: now
+    };
+}
 
 },
 22:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.openSellerProductsTabs = void 0;
-exports.readSellerOperations = readSellerOperations;
-const errors_1 = require("../shared/errors");
-const history_1 = require("../listings/history");
-const chrome_gateway_1 = require("./chrome-gateway");
-const products_tab_1 = require("../seller/products-tab");
-Object.defineProperty(exports, "openSellerProductsTabs", { enumerable: true, get: function () { return products_tab_1.openSellerProductsTabs; } });
-const operations_1 = require("../seller/operations");
-const operations_identity_1 = require("../seller/operations-identity");
-const MAX_PAGES = 200;
-async function verifySelectedTab(tabId, windowId) {
-    let tab;
-    try {
-        tab = await chrome.tabs.get(tabId);
-    }
-    catch {
-        throw new errors_1.AppError('SELLER_TAB_CLOSED', 'Selected Seller Products tab was closed. Use Find Seller tabs.');
-    }
-    if (tab.windowId !== windowId || !(0, products_tab_1.isSellerProductsUrl)(tab.url) || (tab.pendingUrl && !(0, products_tab_1.isSellerProductsUrl)(tab.pendingUrl)))
-        throw new errors_1.AppError('SELLER_TAB_CHANGED', 'The selected Chrome tab is no longer the original Seller Products page. Nothing was saved.');
-}
-/** Independent from Initial Listing target/Queue: no DB changes and no Seller edits. */
-async function readSellerOperations(options, verifyShop) {
-    const mallId = (0, history_1.requireSellerMallId)(options.sellerMallId);
-    const { tabId, windowId, operation } = options;
-    if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId < 0)
-        throw new errors_1.AppError('SELLER_TAB_REQUIRED', 'Select an open Seller Products tab using the dropdown.');
-    const view = (0, operations_1.viewForSellerOperation)(operation);
-    await verifySelectedTab(tabId, windowId);
-    return chrome_gateway_1.chromeDependencies.lease(async () => {
-        const send = async (action) => {
-            await verifySelectedTab(tabId, windowId);
-            if (verifyShop)
-                await verifyShop();
-            const request = { channel: 'top-sales-manager/content', runId: 'seller-operations-read',
-                commandId: `operations:${crypto.randomUUID()}`, action };
-            const result = await chrome_gateway_1.chromeDependencies.send(tabId, request);
-            if (verifyShop)
-                await verifyShop();
-            if (!result.ok)
-                throw result.error ?? new errors_1.AppError('SELLER_READ_FAILED', `Could not read Seller ${view}.`);
-            return result;
-        };
-        await send({ type: 'PREPARE_SELLER_OP', view });
-        const products = [];
-        const identities = new operations_identity_1.SellerOperationIdentityGuard();
-        let totalRows, pagesScanned = 0;
-        for (let page = 1; page <= MAX_PAGES; page++) {
-            const result = await send({ type: 'READ_SELLER_OP_PAGE', view });
-            const data = result.data;
-            if (!data?.operationPage)
-                throw new errors_1.AppError('SELLER_READ_INVALID', 'Seller page did not return an Operations snapshot.');
-            const item = data.operationPage;
-            if (item.totalRows !== undefined) {
-                if (totalRows !== undefined && totalRows !== item.totalRows)
-                    throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'Seller total count changed during the scan. No data was accepted.');
-                totalRows = item.totalRows;
-            }
-            const list = item.products;
-            for (const product of list) {
-                identities.add(product);
-                products.push({ ...product, page, orderIndex: products.length });
-            }
-            pagesScanned = page;
-            const decision = (0, operations_1.decideSellerOperationPage)({ page, count: list.length, scanned: products.length, totalRows,
-                currentPage: item.currentPage, hasNext: item.hasNext, paginationUncertain: item.paginationUncertain, maxPages: MAX_PAGES });
-            if (decision === 'done')
-                break;
-            if (!item.pageSignature)
-                throw new errors_1.AppError('SELLER_PAGE_SIGNATURE_MISSING', 'No page signature for safe pagination.');
-            const moved = await send({ type: 'NEXT_SELLER_OP_PAGE', view, expectedSignature: item.pageSignature });
-            if (!moved.data?.clicked)
-                throw new errors_1.AppError('SELLER_NEXT_UNVERIFIED', 'Seller did not confirm moving to the next page.');
-        }
-        // The scan is already complete; restoring page 1 is convenience only.
-        try {
-            await send({ type: 'RESTORE_SELLER_OP_PAGE', view });
-        }
-        catch { /* leave data untouched */ }
-        if (verifyShop)
-            await verifyShop();
-        return { operation, view, sellerMallId: mallId, mallIdVerified: true, tabId, windowId,
-            capturedAt: new Date().toISOString(), pagesScanned, totalRows, products, complete: true };
-    });
-}
-
-},
-23:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.viewForSellerOperation = viewForSellerOperation;
-exports.decideSellerOperationPage = decideSellerOperationPage;
-const errors_1 = require("../shared/errors");
-function viewForSellerOperation(value) {
-    switch (value) {
-        case 'category': return 'Incomplete';
-        case 'price':
-        case 'stock': return 'Inactive';
-        default: throw new errors_1.AppError('SELLER_OPERATION_INVALID', 'Choose Category Correction, Price Update or Stock Update.');
-    }
-}
-/** Require a complete snapshot: zero-item pages are valid only if Temu itself
- * explicitly reports zero products. Never accept silent partial pagination. */
-function decideSellerOperationPage(input) {
-    const { page, count, scanned, totalRows, currentPage, hasNext, paginationUncertain, maxPages } = input;
-    if (currentPage !== undefined && currentPage !== page)
-        throw new errors_1.AppError('SELLER_PAGE_OUT_OF_ORDER', `Expected page ${page}, Seller shows page ${currentPage}.`);
-    if (totalRows !== undefined && scanned > totalRows)
-        throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'Seller product count changed during the scan.');
-    if (count === 0) {
-        if (page === 1 && totalRows === 0 && !hasNext)
-            return 'done';
-        throw new errors_1.AppError('SELLER_ROWS_NOT_READY', 'No verified product rows on this page. No data was accepted.');
-    }
-    if (totalRows !== undefined && scanned === totalRows)
-        return 'done';
-    if (paginationUncertain)
-        throw new errors_1.AppError('SELLER_PAGINATION_UNCERTAIN', 'Could not verify the selected page or Next button. No partial result was accepted.');
-    if (hasNext) {
-        if (page >= maxPages)
-            throw new errors_1.AppError('SELLER_PAGE_LIMIT', `More than ${maxPages} Seller pages detected.`);
-        return 'advance';
-    }
-    if (totalRows !== undefined && scanned !== totalRows)
-        throw new errors_1.AppError('SELLER_PAGES_INCOMPLETE', `Seller reports ${totalRows} products, but only ${scanned} were read.`);
-    return 'done';
-}
-
-},
-24:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.SellerOperationIdentityGuard = void 0;
-exports.sellerOperationRowSignature = sellerOperationRowSignature;
-const errors_1 = require("../shared/errors");
-/** Identifies a rendered SKU row, not just its parent Goods ID. The Seller
- * Inactive table can legitimately show many rows for one Goods ID. */
-function sellerOperationRowSignature(row) {
-    return `${row.goodsId}/${row.skuIds.join(',') || 'NO_SKU'}`;
-}
-/** Preserve all SKU variants while failing closed if we cannot distinguish
- * two rows of the same product. Works both within and across Seller pages. */
-class SellerOperationIdentityGuard {
-    seen = new Map();
-    add(row) {
-        const { goodsId, skuIds } = row;
-        if (!/^\d{1,40}$/.test(goodsId))
-            throw new errors_1.AppError('SELLER_ID_MISSING', 'A Seller row has no readable Goods ID. No partial results were accepted.');
-        if (skuIds.some(id => !/^\d{1,40}$/.test(id)))
-            throw new errors_1.AppError('SELLER_SKU_ID_INVALID', `Goods ID ${goodsId} has an invalid SKU ID. No partial results were accepted.`);
-        if (new Set(skuIds).size !== skuIds.length)
-            throw new errors_1.AppError('SELLER_DUPLICATE_SKU_ID', `Goods ID ${goodsId} repeats a SKU ID within one row.`);
-        const previous = this.seen.get(goodsId);
-        if (!previous) {
-            this.seen.set(goodsId, { skus: new Set(skuIds), missingSku: skuIds.length === 0 });
-            return;
-        }
-        if (previous.missingSku || skuIds.length === 0)
-            throw new errors_1.AppError('SELLER_SKU_ID_REQUIRED', `Goods ID ${goodsId} appears on multiple rows but a SKU ID is missing. Cannot distinguish variants safely.`);
-        for (const sku of skuIds) {
-            if (previous.skus.has(sku))
-                throw new errors_1.AppError('SELLER_DUPLICATE_SKU_ID', `Goods ID ${goodsId} + SKU ID ${sku} appears more than once. No partial results were accepted.`);
-        }
-        for (const sku of skuIds)
-            previous.skus.add(sku);
-    }
-}
-exports.SellerOperationIdentityGuard = SellerOperationIdentityGuard;
-
-},
-25:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.chooseSellerTab = chooseSellerTab;
-const errors_1 = require("../shared/errors");
-/** Prefer a verified Incomplete Seller tab; never silently choose the first
- * Products tab when another tab may point to a different listing view. */
-function chooseSellerTab(inspected) {
-    if (!inspected.length)
-        throw new errors_1.AppError('SELLER_TAB_REQUIRED', 'Open Seller Products in the same Chrome window as the Dashboard.');
-    const active = inspected.filter(candidate => candidate.state === 'active');
-    if (active.length > 1)
-        throw new errors_1.AppError('MULTIPLE_INCOMPLETE_TABS', 'More than one Seller Products tab is on Incomplete. Close extra Seller tabs and scan again.');
-    if (active.length === 1)
-        return active[0].tab;
-    const unknown = inspected.filter(candidate => candidate.state === 'unknown');
-    if (unknown.length === 1)
-        return unknown[0].tab;
-    if (inspected.length === 1)
-        return inspected[0].tab;
-    throw new errors_1.AppError('SELLER_TAB_AMBIGUOUS', 'Multiple Seller Products tabs are open and none could be confirmed as Incomplete. Keep only the intended Seller tab open, then retry.');
-}
-
-},
-26:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkScanPage = checkScanPage;
-const errors_1 = require("../shared/errors");
-function checkScanPage(value) {
-    const { page, scannedRows, newRows, expectedTotal, currentPage, hasNext, paginationUncertain, maxPages } = value;
-    if (!newRows)
-        throw new errors_1.AppError('SELLER_EMPTY_PAGE', 'Seller returned a page without product rows; nothing was saved.');
-    if (currentPage !== undefined && currentPage !== page)
-        throw new errors_1.AppError('SELLER_PAGE_OUT_OF_ORDER', `Expected Seller page ${page}, but Temu reports page ${currentPage}. Scan aborted.`);
-    if (expectedTotal !== undefined && scannedRows > expectedTotal)
-        throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'The Seller total changed during scanning; scan again.');
-    // A verified full count is enough to finish: Temu hides the paginator
-    // for <=25 rows, and page-size controls must not block a complete scan.
-    if (expectedTotal !== undefined && scannedRows === expectedTotal)
-        return 'done';
-    if (paginationUncertain)
-        throw new errors_1.AppError('SELLER_PAGINATION_UNCERTAIN', 'The next-page control or active page could not be verified. No partial target queue was saved.');
-    if (hasNext) {
-        if (page >= maxPages)
-            throw new errors_1.AppError('SELLER_PAGE_LIMIT', `Seller has more than ${maxPages} pages. No partial target queue was saved.`);
-        return 'advance';
-    }
-    if (expectedTotal !== undefined && scannedRows !== expectedTotal)
-        throw new errors_1.AppError('SELLER_PAGES_INCOMPLETE', `Temu shows ${expectedTotal} products but only ${scannedRows} were read. No partial queue was saved.`);
-    return 'done';
-}
-
-},
-27:function(require,module,exports){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.exportLog = exportLog;
-const config_1 = require("../shared/config");
-const clean = (value) => value?.replace(/https:\/\/[^\s<>]+/g, '[URL]');
-const issue = (v) => v ? { ...v, message: clean(v.message), detail: clean(v.detail) } : undefined;
-function exportLog(state) {
-    return JSON.stringify({ app: 'Temu Listing Manager', version: config_1.APP_VERSION, time: new Date().toISOString(), batchId: state.batchId, sellerMallId: state.sellerMallId, status: state.status,
-        targetCount: state.targets.length, targetCursor: state.targetCursor, skippedTargets: state.skippedTargets, runId: state.runId,
-        issue: issue(state.issue), items: state.items.map(item => ({ sourceKey: item.sourceKey, goodsId: item.goodsId, status: item.status, step: item.step, submitAttempted: item.submitAttempted, submitConfirmed: item.submitConfirmed, error: issue(item.error), completedAt: item.completedAt })) }, null, 2);
-}
-
-},
-28:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isTemuShopUrl = isTemuShopUrl;
@@ -3922,7 +3700,7 @@ function validateSelectionOrder(products) {
 }
 
 },
-29:function(require,module,exports){
+23:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ACTIVE_SCAN_MODE = void 0;
@@ -3933,7 +3711,365 @@ function sortScannedRows(rows) {
 }
 
 },
+24:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseSellerBasePrice = parseSellerBasePrice;
+exports.buildPriceUpdatePlan = buildPriceUpdatePlan;
+/** Build an inspectable price plan from the exact Initial Listing relationship.
+ * A matching title alone never creates an association or authorizes a write. */
+const errors_1 = require("../shared/errors");
+const competitor_1 = require("../pricing/competitor");
+const title_normalize_1 = require("./title-normalize");
+const id = (value) => typeof value === 'string' && /^\d{1,40}$/.test(value);
+function parseSellerBasePrice(value) {
+    if (typeof value !== 'string' || !/^\$\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(value.trim()))
+        return null;
+    const amount = Number(value.replace(/[$,\s]/g, ''));
+    return Number.isFinite(amount) && amount > 0 && amount <= 1_000_000 ? amount : null;
+}
+function buildPriceUpdatePlan(snapshot, receipts, sources, settings, priceReceipts = [], now = Date.now()) {
+    if (snapshot?.operation !== 'price' || snapshot.view !== 'Inactive' || !snapshot.complete || !snapshot.mallIdVerified
+        || !id(snapshot.sellerMallId) || !Number.isSafeInteger(snapshot.tabId) || snapshot.tabId <= 0
+        || !Number.isSafeInteger(snapshot.windowId) || snapshot.windowId < 0 || !Number.isFinite(Date.parse(snapshot.capturedAt)))
+        throw new errors_1.AppError('PRICE_SNAPSHOT_INVALID', 'Cần quét đầy đủ Inactive của shop đã xác minh trước khi lập bảng giá.');
+    if (!Number.isFinite(now) || Date.parse(snapshot.capturedAt) > now + 60_000)
+        throw new errors_1.AppError('PRICE_SNAPSHOT_INVALID', 'Thời điểm dữ liệu Seller không hợp lệ; hãy quét lại.');
+    const config = (0, competitor_1.validateCompetitorPricingSettings)(settings);
+    const byTarget = new Map(), bySource = new Map();
+    const goodsRows = new Map();
+    for (const r of receipts) {
+        if (r.sellerMallId !== snapshot.sellerMallId)
+            continue;
+        const group = byTarget.get(r.targetGoodsId) ?? [];
+        group.push(r);
+        byTarget.set(r.targetGoodsId, group);
+    }
+    for (const p of sources) {
+        const group = bySource.get(p.key) ?? [];
+        group.push(p);
+        bySource.set(p.key, group);
+    }
+    for (const row of snapshot.products)
+        goodsRows.set(row.goodsId, (goodsRows.get(row.goodsId) ?? 0) + 1);
+    const items = snapshot.products.map((row, index) => {
+        const skuId = row.skuIds.length === 1 ? row.skuIds[0] : '';
+        const item = { id: `${snapshot.sellerMallId}:${row.goodsId}:${skuId || 'NO_SKU'}:${index}`,
+            goodsId: row.goodsId, skuId, skuIds: [...row.skuIds], productTitle: row.productTitle,
+            oldBasePrice: parseSellerBasePrice(row.basePrice), newBasePrice: null, page: row.page,
+            status: 'blocked', reason: '', step: 'prepare', submitAttempted: false, confirmAttempted: false };
+        const block = (reason) => { item.reason = reason; return item; };
+        if (goodsRows.get(row.goodsId) !== 1 || row.skuIds.length > 1)
+            return block('Sản phẩm có nhiều SKU. Popup có thể áp giá cho các SKU cùng màu; cần xác minh nhóm trước khi tự cập nhật.');
+        if (!id(row.goodsId) || !id(skuId))
+            return block('Thiếu Goods ID hoặc SKU ID rõ ràng; chưa thể chọn đúng dòng giá.');
+        const links = byTarget.get(row.goodsId) ?? [];
+        if (!links.length)
+            return block('Chưa có liên kết Initial Listing đã xác nhận cho Goods ID này trong shop hiện tại.');
+        if (links.length !== 1)
+            return block('Có nhiều liên kết nguồn cùng trỏ tới Goods ID này; cần kiểm tra mapping.');
+        const link = links[0];
+        if (link.legacyImported !== false || !Number.isFinite(Date.parse(link.submittedAt)))
+            return block('Liên kết cũ hoặc chưa có bằng chứng Submit xác nhận; cần kiểm tra mapping.');
+        if (!id(link.sourceGoodsId) || !/^\d{1,40}:\d{1,40}$/.test(link.sourceKey)
+            || link.sourceKey.split(':')[1] !== link.sourceGoodsId)
+            return block('Khóa sản phẩm nguồn trong lịch sử không hợp lệ.');
+        item.sourceKey = link.sourceKey;
+        item.sourceGoodsId = link.sourceGoodsId;
+        const sourceRows = bySource.get(link.sourceKey) ?? [];
+        if (sourceRows.length !== 1)
+            return block(sourceRows.length ? 'Khóa nguồn bị trùng; cần kiểm tra Thư viện.' : 'Sản phẩm nguồn không còn trong Thư viện; chưa có Base để áp dụng.');
+        const source = sourceRows[0];
+        if (source.sourceGoodsId !== link.sourceGoodsId || source.key !== `${source.mallId}:${source.sourceGoodsId}`)
+            return block('Goods ID nguồn không khớp khóa đã lưu.');
+        const expected = (0, title_normalize_1.normalizedListingTitle)(link.submittedTitle || source.title);
+        if (!expected || !(0, title_normalize_1.normalizedListingTitle)(row.productTitle) || expected !== (0, title_normalize_1.normalizedListingTitle)(row.productTitle))
+            return block('Tên Seller khác tên đã Submit; kiểm tra sản phẩm trước khi cập nhật giá.');
+        try {
+            const base = (0, competitor_1.basePriceForLibraryProduct)(source.price, source.pricing?.manualBasePrice, config);
+            item.newBasePrice = base.value;
+            if (base.origin !== 'missing')
+                item.priceOrigin = base.origin;
+        }
+        catch {
+            return block('Giá Base đề xuất không hợp lệ; kiểm tra giá nhập tay hoặc thiết lập tính giá.');
+        }
+        if (item.newBasePrice === null)
+            return block('Chưa có Giá Base đề xuất hợp lệ từ sản phẩm nguồn.');
+        if (row.status !== 'Inactive')
+            return block('Dòng Seller không ở trạng thái Inactive.');
+        if (item.oldBasePrice === null)
+            return block('Không đọc được một giá Base hiện tại hợp lệ.');
+        const previous = priceReceipts.filter(r => r.sellerMallId === snapshot.sellerMallId && r.goodsId === row.goodsId && r.skuId === skuId)
+            .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))[0];
+        if (previous && !(row.priceApproved && item.oldBasePrice === previous.newBasePrice)) {
+            item.status = 'pending';
+            item.reason = `Đã gửi giá $${previous.newBasePrice.toFixed(2)}; chờ Temu xử lý. Không gửi lặp.`;
+            return item;
+        }
+        if (!row.priceApproved || /in process|under review|pending review|reviewing/i.test(row.substatus))
+            return block('Giá Seller chưa có tích xanh hoặc đang chờ xử lý; kiểm tra trên Temu.');
+        if (item.oldBasePrice === item.newBasePrice) {
+            item.status = 'unchanged';
+            item.reason = 'Giá Seller đã bằng Giá Base đề xuất.';
+            return item;
+        }
+        item.status = 'ready';
+        item.reason = 'Đã khớp nguồn, shop và SKU; sẵn sàng gửi giá Base đề xuất.';
+        return item;
+    });
+    return { id: crypto.randomUUID(), sellerMallId: snapshot.sellerMallId, tabId: snapshot.tabId, windowId: snapshot.windowId,
+        capturedAt: snapshot.capturedAt, settings: { ...config }, items };
+}
+
+},
+25:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PRICE_UPDATE_STORAGE_KEY = void 0;
+exports.PRICE_UPDATE_STORAGE_KEY = 'topSalesManagerPriceUpdateStateV1';
+
+},
+26:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.openSellerProductsTabs = void 0;
+exports.readSellerOperations = readSellerOperations;
+const errors_1 = require("../shared/errors");
+const history_1 = require("../listings/history");
+const chrome_gateway_1 = require("./chrome-gateway");
+const products_tab_1 = require("../seller/products-tab");
+Object.defineProperty(exports, "openSellerProductsTabs", { enumerable: true, get: function () { return products_tab_1.openSellerProductsTabs; } });
+const operations_1 = require("../seller/operations");
+const operations_identity_1 = require("../seller/operations-identity");
+const MAX_PAGES = 200;
+async function verifySelectedTab(tabId, windowId) {
+    let tab;
+    try {
+        tab = await chrome.tabs.get(tabId);
+    }
+    catch {
+        throw new errors_1.AppError('SELLER_TAB_CLOSED', 'Selected Seller Products tab was closed. Use Find Seller tabs.');
+    }
+    if (tab.windowId !== windowId || !(0, products_tab_1.isSellerProductsUrl)(tab.url) || (tab.pendingUrl && !(0, products_tab_1.isSellerProductsUrl)(tab.pendingUrl)))
+        throw new errors_1.AppError('SELLER_TAB_CHANGED', 'The selected Chrome tab is no longer the original Seller Products page. Nothing was saved.');
+}
+/** Independent from Initial Listing target/Queue: no DB changes and no Seller edits. */
+async function readSellerOperations(options, verifyShop) {
+    const mallId = (0, history_1.requireSellerMallId)(options.sellerMallId);
+    const { tabId, windowId, operation } = options;
+    if (!Number.isSafeInteger(tabId) || tabId <= 0 || !Number.isSafeInteger(windowId) || windowId < 0)
+        throw new errors_1.AppError('SELLER_TAB_REQUIRED', 'Select an open Seller Products tab using the dropdown.');
+    const view = (0, operations_1.viewForSellerOperation)(operation);
+    await verifySelectedTab(tabId, windowId);
+    return chrome_gateway_1.chromeDependencies.lease(async () => {
+        const send = async (action) => {
+            await verifySelectedTab(tabId, windowId);
+            if (verifyShop)
+                await verifyShop();
+            const request = { channel: 'top-sales-manager/content', runId: 'seller-operations-read',
+                commandId: `operations:${crypto.randomUUID()}`, action };
+            const result = await chrome_gateway_1.chromeDependencies.send(tabId, request);
+            if (verifyShop)
+                await verifyShop();
+            if (!result.ok)
+                throw result.error ?? new errors_1.AppError('SELLER_READ_FAILED', `Could not read Seller ${view}.`);
+            return result;
+        };
+        await send({ type: 'PREPARE_SELLER_OP', view });
+        const products = [];
+        const identities = new operations_identity_1.SellerOperationIdentityGuard();
+        let totalRows, pagesScanned = 0;
+        for (let page = 1; page <= MAX_PAGES; page++) {
+            const result = await send({ type: 'READ_SELLER_OP_PAGE', view });
+            const data = result.data;
+            if (!data?.operationPage)
+                throw new errors_1.AppError('SELLER_READ_INVALID', 'Seller page did not return an Operations snapshot.');
+            const item = data.operationPage;
+            if (item.totalRows !== undefined) {
+                if (totalRows !== undefined && totalRows !== item.totalRows)
+                    throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'Seller total count changed during the scan. No data was accepted.');
+                totalRows = item.totalRows;
+            }
+            const list = item.products;
+            for (const product of list) {
+                identities.add(product);
+                products.push({ ...product, page, orderIndex: products.length });
+            }
+            pagesScanned = page;
+            const decision = (0, operations_1.decideSellerOperationPage)({ page, count: list.length, scanned: products.length, totalRows,
+                currentPage: item.currentPage, hasNext: item.hasNext, paginationUncertain: item.paginationUncertain, maxPages: MAX_PAGES });
+            if (decision === 'done')
+                break;
+            if (!item.pageSignature)
+                throw new errors_1.AppError('SELLER_PAGE_SIGNATURE_MISSING', 'No page signature for safe pagination.');
+            const moved = await send({ type: 'NEXT_SELLER_OP_PAGE', view, expectedSignature: item.pageSignature });
+            if (!moved.data?.clicked)
+                throw new errors_1.AppError('SELLER_NEXT_UNVERIFIED', 'Seller did not confirm moving to the next page.');
+        }
+        // The scan is already complete; restoring page 1 is convenience only.
+        try {
+            await send({ type: 'RESTORE_SELLER_OP_PAGE', view });
+        }
+        catch { /* leave data untouched */ }
+        if (verifyShop)
+            await verifyShop();
+        return { operation, view, sellerMallId: mallId, mallIdVerified: true, tabId, windowId,
+            capturedAt: new Date().toISOString(), pagesScanned, totalRows, products, complete: true };
+    });
+}
+
+},
+27:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.viewForSellerOperation = viewForSellerOperation;
+exports.decideSellerOperationPage = decideSellerOperationPage;
+const errors_1 = require("../shared/errors");
+function viewForSellerOperation(value) {
+    // Commands received at runtime are untrusted even if TypeScript narrows this union.
+    if (value !== 'price')
+        throw new errors_1.AppError('SELLER_OPERATION_INVALID', 'Only Base Price Update is supported.');
+    return 'Inactive';
+}
+/** Require a complete snapshot: zero-item pages are valid only if Temu itself
+ * explicitly reports zero products. Never accept silent partial pagination. */
+function decideSellerOperationPage(input) {
+    const { page, count, scanned, totalRows, currentPage, hasNext, paginationUncertain, maxPages } = input;
+    if (currentPage !== undefined && currentPage !== page)
+        throw new errors_1.AppError('SELLER_PAGE_OUT_OF_ORDER', `Expected page ${page}, Seller shows page ${currentPage}.`);
+    if (totalRows !== undefined && scanned > totalRows)
+        throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'Seller product count changed during the scan.');
+    if (count === 0) {
+        if (page === 1 && totalRows === 0 && !hasNext)
+            return 'done';
+        throw new errors_1.AppError('SELLER_ROWS_NOT_READY', 'No verified product rows on this page. No data was accepted.');
+    }
+    if (totalRows !== undefined && scanned === totalRows)
+        return 'done';
+    if (paginationUncertain)
+        throw new errors_1.AppError('SELLER_PAGINATION_UNCERTAIN', 'Could not verify the selected page or Next button. No partial result was accepted.');
+    if (hasNext) {
+        if (page >= maxPages)
+            throw new errors_1.AppError('SELLER_PAGE_LIMIT', `More than ${maxPages} Seller pages detected.`);
+        return 'advance';
+    }
+    if (totalRows !== undefined && scanned !== totalRows)
+        throw new errors_1.AppError('SELLER_PAGES_INCOMPLETE', `Seller reports ${totalRows} products, but only ${scanned} were read.`);
+    return 'done';
+}
+
+},
+28:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SellerOperationIdentityGuard = void 0;
+exports.sellerOperationRowSignature = sellerOperationRowSignature;
+const errors_1 = require("../shared/errors");
+/** Identifies a rendered SKU row, not just its parent Goods ID. The Seller
+ * Inactive table can legitimately show many rows for one Goods ID. */
+function sellerOperationRowSignature(row) {
+    return `${row.goodsId}/${row.skuIds.join(',') || 'NO_SKU'}`;
+}
+/** Preserve all SKU variants while failing closed if we cannot distinguish
+ * two rows of the same product. Works both within and across Seller pages. */
+class SellerOperationIdentityGuard {
+    seen = new Map();
+    add(row) {
+        const { goodsId, skuIds } = row;
+        if (!/^\d{1,40}$/.test(goodsId))
+            throw new errors_1.AppError('SELLER_ID_MISSING', 'A Seller row has no readable Goods ID. No partial results were accepted.');
+        if (skuIds.some(id => !/^\d{1,40}$/.test(id)))
+            throw new errors_1.AppError('SELLER_SKU_ID_INVALID', `Goods ID ${goodsId} has an invalid SKU ID. No partial results were accepted.`);
+        if (new Set(skuIds).size !== skuIds.length)
+            throw new errors_1.AppError('SELLER_DUPLICATE_SKU_ID', `Goods ID ${goodsId} repeats a SKU ID within one row.`);
+        const previous = this.seen.get(goodsId);
+        if (!previous) {
+            this.seen.set(goodsId, { skus: new Set(skuIds), missingSku: skuIds.length === 0 });
+            return;
+        }
+        if (previous.missingSku || skuIds.length === 0)
+            throw new errors_1.AppError('SELLER_SKU_ID_REQUIRED', `Goods ID ${goodsId} appears on multiple rows but a SKU ID is missing. Cannot distinguish variants safely.`);
+        for (const sku of skuIds) {
+            if (previous.skus.has(sku))
+                throw new errors_1.AppError('SELLER_DUPLICATE_SKU_ID', `Goods ID ${goodsId} + SKU ID ${sku} appears more than once. No partial results were accepted.`);
+        }
+        for (const sku of skuIds)
+            previous.skus.add(sku);
+    }
+}
+exports.SellerOperationIdentityGuard = SellerOperationIdentityGuard;
+
+},
+29:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.chooseSellerTab = chooseSellerTab;
+const errors_1 = require("../shared/errors");
+/** Prefer a verified Incomplete Seller tab; never silently choose the first
+ * Products tab when another tab may point to a different listing view. */
+function chooseSellerTab(inspected) {
+    if (!inspected.length)
+        throw new errors_1.AppError('SELLER_TAB_REQUIRED', 'Open Seller Products in the same Chrome window as the Dashboard.');
+    const active = inspected.filter(candidate => candidate.state === 'active');
+    if (active.length > 1)
+        throw new errors_1.AppError('MULTIPLE_INCOMPLETE_TABS', 'More than one Seller Products tab is on Incomplete. Close extra Seller tabs and scan again.');
+    if (active.length === 1)
+        return active[0].tab;
+    const unknown = inspected.filter(candidate => candidate.state === 'unknown');
+    if (unknown.length === 1)
+        return unknown[0].tab;
+    if (inspected.length === 1)
+        return inspected[0].tab;
+    throw new errors_1.AppError('SELLER_TAB_AMBIGUOUS', 'Multiple Seller Products tabs are open and none could be confirmed as Incomplete. Keep only the intended Seller tab open, then retry.');
+}
+
+},
 30:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.checkScanPage = checkScanPage;
+const errors_1 = require("../shared/errors");
+function checkScanPage(value) {
+    const { page, scannedRows, newRows, expectedTotal, currentPage, hasNext, paginationUncertain, maxPages } = value;
+    if (!newRows)
+        throw new errors_1.AppError('SELLER_EMPTY_PAGE', 'Seller returned a page without product rows; nothing was saved.');
+    if (currentPage !== undefined && currentPage !== page)
+        throw new errors_1.AppError('SELLER_PAGE_OUT_OF_ORDER', `Expected Seller page ${page}, but Temu reports page ${currentPage}. Scan aborted.`);
+    if (expectedTotal !== undefined && scannedRows > expectedTotal)
+        throw new errors_1.AppError('SELLER_TOTAL_CHANGED', 'The Seller total changed during scanning; scan again.');
+    // A verified full count is enough to finish: Temu hides the paginator
+    // for <=25 rows, and page-size controls must not block a complete scan.
+    if (expectedTotal !== undefined && scannedRows === expectedTotal)
+        return 'done';
+    if (paginationUncertain)
+        throw new errors_1.AppError('SELLER_PAGINATION_UNCERTAIN', 'The next-page control or active page could not be verified. No partial target queue was saved.');
+    if (hasNext) {
+        if (page >= maxPages)
+            throw new errors_1.AppError('SELLER_PAGE_LIMIT', `Seller has more than ${maxPages} pages. No partial target queue was saved.`);
+        return 'advance';
+    }
+    if (expectedTotal !== undefined && scannedRows !== expectedTotal)
+        throw new errors_1.AppError('SELLER_PAGES_INCOMPLETE', `Temu shows ${expectedTotal} products but only ${scannedRows} were read. No partial queue was saved.`);
+    return 'done';
+}
+
+},
+31:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.exportLog = exportLog;
+const config_1 = require("../shared/config");
+const clean = (value) => value?.replace(/https:\/\/[^\s<>]+/g, '[URL]');
+const issue = (v) => v ? { ...v, message: clean(v.message), detail: clean(v.detail) } : undefined;
+function exportLog(state) {
+    return JSON.stringify({ app: 'Temu Listing Manager', version: config_1.APP_VERSION, time: new Date().toISOString(), batchId: state.batchId, sellerMallId: state.sellerMallId, status: state.status,
+        targetCount: state.targets.length, targetCursor: state.targetCursor, skippedTargets: state.skippedTargets, runId: state.runId,
+        issue: issue(state.issue), items: state.items.map(item => ({ sourceKey: item.sourceKey, goodsId: item.goodsId, status: item.status, step: item.step, submitAttempted: item.submitAttempted, submitConfirmed: item.submitConfirmed, error: issue(item.error), completedAt: item.completedAt })) }, null, 2);
+}
+
+},
+32:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MAX_LIBRARY_DELETE = void 0;
@@ -3959,7 +4095,7 @@ function assertLibraryDeleteAvailable(queueStatus, scanStatus) {
 }
 
 }};
-const deps={"0":{"./engine":1,"./price-update-service":9,"./seller-operations":22,"../seller/category-readiness":11,"./seller-mall-sync":14,"../seller/tab-choice":25,"../seller/scan-policy":26,"./chrome-gateway":13,"./log":27,"../database/models":28,"../database/indexed-db":19,"../library/deletion":30,"../listings/history":8,"../shared/config":4,"../shared/errors":2},"1":{"../shared/errors":2,"../data/state":3,"../shared/timing":5,"./policy":6,"../shared/paths":7,"../shared/config":4,"../listings/history":8},"2":{},"3":{"../shared/config":4,"../shared/errors":2,"../shared/timing":5},"4":{},"5":{"./config":4,"./errors":2},"6":{"../shared/errors":2},"7":{"./errors":2,"./config":4},"8":{"../shared/config":4,"../shared/errors":2},"9":{"./price-update-engine":10,"./chrome-gateway":13,"./seller-mall-sync":14,"../database/indexed-db":19,"../seller/price-update-plan":20,"../seller/price-update-types":21,"../pricing/competitor":12,"../shared/errors":2},"10":{"../shared/errors":2,"../seller/category-readiness":11,"../pricing/competitor":12},"11":{},"12":{},"13":{"./seller-mall-sync":14,"../data/state":3,"../assets/images":16,"../shared/config":4,"../shared/errors":2,"../shared/paths":7},"14":{"../shared/errors":2,"../listings/history":8,"../seller/products-tab":15},"15":{"../shared/config":4},"16":{"../shared/config":4,"../shared/errors":2,"./local":17,"./paths":18},"17":{"../shared/config":4,"../shared/errors":2,"./paths":18},"18":{"../shared/errors":2},"19":{"../shared/config":4,"../shared/errors":2,"../listings/history":8,"../pricing/competitor":12},"20":{"../shared/errors":2,"../pricing/competitor":12,"./category-readiness":11},"21":{},"22":{"../shared/errors":2,"../listings/history":8,"./chrome-gateway":13,"../seller/products-tab":15,"../seller/operations":23,"../seller/operations-identity":24},"23":{"../shared/errors":2},"24":{"../shared/errors":2},"25":{"../shared/errors":2},"26":{"../shared/errors":2},"27":{"../shared/config":4},"28":{"../shared/errors":2,"../assets/paths":18,"../scanner/scan-mode":29},"29":{},"30":{"../shared/errors":2}};
+const deps={"0":{"./engine":1,"./price-update-service":9,"./seller-operations":26,"./seller-mall-sync":14,"../seller/tab-choice":29,"../seller/scan-policy":30,"./chrome-gateway":13,"./log":31,"../database/models":22,"../database/indexed-db":19,"../product-capture/model":21,"../library/deletion":32,"../listings/history":8,"../shared/config":4,"../shared/errors":2},"1":{"../shared/errors":2,"../data/state":3,"../shared/timing":5,"./policy":6,"../shared/paths":7,"../shared/config":4,"../listings/history":8},"2":{},"3":{"../shared/config":4,"../shared/errors":2,"../shared/timing":5},"4":{},"5":{"./config":4,"./errors":2},"6":{"../shared/errors":2},"7":{"./errors":2,"./config":4},"8":{"../shared/config":4,"../shared/errors":2},"9":{"./price-update-engine":10,"./chrome-gateway":13,"./seller-mall-sync":14,"../database/indexed-db":19,"../seller/price-update-plan":24,"../seller/price-update-types":25,"../pricing/competitor":12,"../shared/errors":2},"10":{"../shared/errors":2,"../seller/title-normalize":11,"../pricing/competitor":12},"11":{},"12":{},"13":{"./seller-mall-sync":14,"../data/state":3,"../assets/images":16,"../shared/config":4,"../shared/errors":2,"../shared/paths":7},"14":{"../shared/errors":2,"../listings/history":8,"../seller/products-tab":15},"15":{"../shared/config":4},"16":{"../shared/config":4,"../shared/errors":2,"./local":17,"./paths":18},"17":{"../shared/config":4,"../shared/errors":2,"./paths":18},"18":{"../shared/errors":2},"19":{"../shared/config":4,"../shared/errors":2,"../listings/history":8,"../pricing/competitor":12,"./product-merge":20},"20":{"../product-capture/model":21,"../assets/paths":18},"21":{"../shared/errors":2,"../database/models":22,"../assets/paths":18},"22":{"../shared/errors":2,"../assets/paths":18,"../scanner/scan-mode":23},"23":{},"24":{"../shared/errors":2,"../pricing/competitor":12,"./title-normalize":11},"25":{},"26":{"../shared/errors":2,"../listings/history":8,"./chrome-gateway":13,"../seller/products-tab":15,"../seller/operations":27,"../seller/operations-identity":28},"27":{"../shared/errors":2},"28":{"../shared/errors":2},"29":{"../shared/errors":2},"30":{"../shared/errors":2},"31":{"../shared/config":4},"32":{"../shared/errors":2}};
 const cache={};
 function load(id){if(cache[id])return cache[id].exports;const m={exports:{}};cache[id]=m;modules[id]((s)=>{const dep=deps[id][s];if(dep===undefined)throw Error('Missing module '+s);return load(dep);},m,m.exports);return m.exports;}
 load(0);

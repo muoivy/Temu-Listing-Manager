@@ -42,11 +42,9 @@ test('A repeated Goods ID without readable SKU is ambiguous; overlapping multi-S
   assert.throws(()=>new SellerOperationIdentityGuard().add({goodsId:'not-an-id',skuIds:[]}),/no readable Goods ID/);
 });
 
-test('Category reads Incomplete; Price and Stock independently read Inactive',()=>{
-  assert.equal(viewForSellerOperation('category'),'Incomplete');
+test('Price-only Seller scan reads Inactive and refuses obsolete operation names',()=>{
   assert.equal(viewForSellerOperation('price'),'Inactive');
-  assert.equal(viewForSellerOperation('stock'),'Inactive');
-  assert.throws(()=>viewForSellerOperation('publish'),/Choose Category Correction/);
+  for(const removed of ['category','stock'])assert.throws(()=>viewForSellerOperation(removed),/Only Base Price Update/);
 });
 test('Seller Operations pagination: complete totals, advance when needed, accept verified empty shops',()=>{
   const common={page:1,hasNext:true,currentPage:1,paginationUncertain:false,maxPages:200};
@@ -97,22 +95,16 @@ test('Inactive is detected only when its navigation entry is selected (not merel
   assert.equal(sellerProductsTabState('Inactive',fakeTabView('Incomplete')),'inactive');
   assert.equal(sellerProductsTabState('Inactive',fakeTabView('none')),'unknown');
 });
-test('Dashboard distinguishes the price update workflow from read-only category/stock and Initial Listing',async()=>{
+test('Dashboard only exposes Incomplete/Inactive edit and Price Update, not removed actions',async()=>{
   const html=await readFile(path.join(root,'public/dashboard.html'),'utf8');
-  assert.doesNotMatch(html,/id="seller-tabs"/);
-  assert.match(html,/id="seller-shop-badge"/);
-  assert.match(html,/id="reload-seller-tabs"/);
-  for(const [id,view] of [['ops-category','Incomplete'],['ops-stock','Inactive']]){
-    assert.match(html,new RegExp(`id="${id}"[^>]*>[\\s\\S]*?Chỉ đọc · ${view}`));
-  }
-  assert.match(html,/Cập nhật giá<\/span><small>Quét &amp; cập nhật · Inactive/);
+  for(const id of ['ops-initial','ops-inactive-edit','ops-price'])assert.match(html,new RegExp(`id="${id}"`));
+  for(const id of ['ops-category','ops-stock'])assert.doesNotMatch(html,new RegExp(`id="${id}"`));
   assert.match(html,/id="price-update-workspace"/);
   assert.match(html,/id="initial-listing-workspace"/);
-  assert.doesNotMatch(html,/id="initial-listing-panel"/);
-  assert.doesNotMatch(html,/id="queue-rows"/);
   assert.match(html,/id="seller-ops-rows"/);
+  assert.doesNotMatch(html,/id="initial-listing-panel"|id="queue-rows"/);
 });
-test('Seller Operations never call product-edit, Submit, pricing or inventory APIs',async()=>{
+test('Price Seller scan never calls product-edit, Submit or mutation APIs',async()=>{
   const src=await readFile(path.join(root,'src/seller/operations-reader.ts'),'utf8');
   const background=await readFile(path.join(root,'src/background/seller-operations.ts'),'utf8');
   assert.doesNotMatch(src,/(?:\.value\s*=|setTextInput|submit\(|UPLOAD_MAIN|\.dispatchEvent\()/);

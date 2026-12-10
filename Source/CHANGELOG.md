@@ -1,3 +1,26 @@
+## v1.3.27 — Product Library UI & Seller action labels (2026-12-10)
+
+- Đổi nhãn ba nút Seller thành **Chỉnh sửa sản phẩm (tab Incomplete)**, **Chỉnh sửa sản phẩm (tab Inactive)** và **Chỉnh sửa giá (tab Inactive)**; giữ nguyên ID và handler.
+- Thiết kế lại riêng các dòng Product Library: ảnh thumbnail lớn, title rõ, thông tin shop/Goods ID gọn, nguồn Get và nút Gallery nằm chung một hàng thay vì kéo dài toàn cột.
+- Gallery hiển thị số ảnh còn sử dụng (ví dụ 4/6 ảnh), dòng được chọn có nền nhấn nhẹ; không thay đổi lựa chọn ảnh, giá Base, bộ lọc, hàng đợi hoặc lịch sử.
+- Không thay đổi IndexedDB schema, Chrome permissions, Seller price/editor automation hoặc mapping chống trùng.
+
+## v1.3.26 - Seller workspace cleanup
+
+- Remove the Category Correction and Stock Update buttons, scanning modes, backend branches, eligibility gates, associated tests and unused styles.
+- Preserve the shared Seller table metadata and Price Update scanner; move price matching title normalization to an independent module.
+- Retain Incomplete/Inactive editing queues, history, Product Library, Gallery Manager, Single Product Get, and the Base Price workflow.
+- No IndexedDB schema or saved listing history migration.
+
+## v1.3.25 — Single Product Capture + Gallery Manager (2026-12-10)
+
+- Thêm popup Get Product chỉ trên trang chi tiết Temu; tab khác vẫn mở Dashboard khi bấm icon.
+- Collector allowlist lấy Goods ID, Mall ID, shop, title, USD price và gallery ảnh từ `window.rawData` (ngữ cảnh MAIN), không lưu rawData hay dữ liệu tài khoản.
+- Product Capture và Shop Scanner dùng chung `products` IndexedDB, thống nhất merge/upsert, không ghi đè giá Base nhập tay, Submit receipts, Main Image hay ảnh đã chọn.
+- Product Library có quản lý ảnh: loại/khôi phục, chọn Main Image, giữ gallery gốc; Editor vẫn chỉ dùng một Main Image như trước.
+- Kiểm thử nguồn HTML thực tế dùng fixture chỉ chứa dữ liệu sản phẩm công khai, không kèm HTML/tokens tài khoản.
+- Không thay đổi workflow Seller Incomplete, Inactive, Price Update, các queue và cơ chế chống trùng.
+
 ## v1.3.24 — Chỉnh sửa sản phẩm ở Inactive
 
 - Thêm lựa chọn **Chỉnh sửa sản phẩm · Inactive** ở Seller workspace; vẫn sử dụng duy nhất một Queue Engine, một cơ chế Editor và lịch sử Submit.

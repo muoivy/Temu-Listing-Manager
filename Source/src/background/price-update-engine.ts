@@ -2,7 +2,7 @@
  * never reused as price receipts. Every server-write intent precedes its click. */
 import {AppError,toIssue} from '../shared/errors';
 import type {ContentResult,Issue} from '../shared/types';
-import {normalizedListingTitle} from '../seller/category-readiness';
+import {normalizedListingTitle} from '../seller/title-normalize';
 import {validateBaseOverride} from '../pricing/competitor';
 import type {
   PriceContentAction,PriceContentOutcome,PriceUpdateEvidence,PriceUpdateItem,

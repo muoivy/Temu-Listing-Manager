@@ -9,6 +9,7 @@ const dist=path.join(root,'dist');
 const manifest=JSON.parse(await readFile(path.join(dist,'manifest.json'),'utf8'));
 if(manifest.version!==version)throw new Error(`Built manifest version ${manifest.version} != release ${version}`);
 const required=[...CORE_SCRIPTS,'dashboard.html','dashboard.css','pricing.html','pricing.css','source-research.html','source-research.css','source-research.js',
+  'product-capture.html','product-capture.css','product-capture.js','gallery-manager.css',
   ...Object.values(manifest.icons??{}),
   ...(manifest.content_scripts??[]).flatMap(item=>item.js??[]),
   manifest.background?.service_worker];

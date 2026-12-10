@@ -73,20 +73,6 @@ export function issueVi(code:string|undefined,detail?:string):string {
   const goods=detail?.match(/\bGoods ID\s*(\d{10,40})\b/i)?.[1];
   return `${key}: Đã xảy ra lỗi trong quá trình xử lý${goods?` (Goods ID ${goods})`:''}. Xem Nhật ký chẩn đoán để biết chi tiết.`;
 }
-export function categoryReasonVi(reason:string|undefined):string {
-  if(!reason)return 'Không đủ dữ liệu để xác minh trạng thái danh mục.';
-  if(reason.includes('No confirmed Initial Listing'))return 'Chưa có bằng chứng Submit của Initial Listing cho Goods ID này trong shop hiện tại.';
-  if(reason.includes('legacy or unverified'))return 'Chỉ có lịch sử cũ hoặc chưa xác nhận; không tự coi là đã chỉnh sửa.';
-  if(reason.includes('more than one confirmed'))return 'Có nhiều bản ghi Submit trỏ đến cùng Goods ID; cần đối chiếu thủ công.';
-  if(reason.includes('still reviewing'))return 'Temu vẫn đang duyệt sản phẩm (In process).';
-  if(reason.includes('not in the expected'))return 'Trạng thái chưa phải Incomplete / Product to be completed.';
-  if(reason.includes('no verified green'))return 'Giá Base chưa xác nhận tích xanh.';
-  if(reason.includes('Saved submitted title'))return 'Thiếu tiêu đề đã Submit hoặc tiêu đề Seller đầy đủ để đối chiếu.';
-  if(reason.includes('Seller title does not match'))return 'Tiêu đề Seller không trùng tiêu đề đã Submit. Có thể chưa duyệt xong hoặc có thay đổi.';
-  if(reason.includes('SKU variants'))return 'Các biến thể trong cùng Goods ID không thống nhất trạng thái; cần kiểm tra.';
-  if(reason.includes('Confirmed Initial Listing'))return 'Đã xác nhận Submit và đối chiếu tiêu đề, trạng thái cùng giá Base tích xanh.';
-  return 'Cần kiểm tra thêm lịch sử Submit và trạng thái Seller trước khi xử lý danh mục.';
-}
 
 /** Only the Dashboard presentation is localized. Queue checkpoints and
  * technical protocol values retain their original stable English values. */

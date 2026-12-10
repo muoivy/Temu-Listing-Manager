@@ -21,7 +21,7 @@ function restore(){
 }
 const tab={id:123,windowId:4,url:'https://seller.temu.com/products.html',status:'complete',title:'Products'};
 
-test('read-only scanner follows selected Seller tab across two pages and restores page 1',async()=>{
+test('price-only scanner follows selected Seller tab across two pages and restores page 1',async()=>{
   mockChrome([tab,{id:999,windowId:4,url:'https://seller.temu.com/products.html',title:'Another shop'}]);
   let current=0;const seen=[];
   chromeDependencies.send=async(id,request)=>{
@@ -40,7 +40,7 @@ test('read-only scanner follows selected Seller tab across two pages and restore
     }
   };
   try {
-    const snapshot=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070853918431',operation:'stock'});
+    const snapshot=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070853918431',operation:'price'});
     assert.equal(snapshot.complete,true);assert.equal(snapshot.view,'Inactive');
     assert.equal(snapshot.mallIdVerified,true);assert.equal(snapshot.pagesScanned,2);
     assert.deepEqual(snapshot.products.map(p=>[p.goodsId,p.page,p.orderIndex]),[['7001',1,0],['7002',1,1],['7003',2,2]]);
@@ -49,7 +49,7 @@ test('read-only scanner follows selected Seller tab across two pages and restore
   }finally{restore();}
 });
 
-test('Category selected separately reads Incomplete and supports a verified zero-product tab',async()=>{
+test('Price scan accepts a verified empty Inactive shop',async()=>{
   mockChrome([tab]);const commands=[];
   chromeDependencies.send=async(_id,request)=>{
     commands.push(request.action);
@@ -57,9 +57,9 @@ test('Category selected separately reads Incomplete and supports a verified zero
     return {ok:true,data:{clicked:true}};
   };
   try {
-    const snap=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'123456',operation:'category'});
-    assert.equal(snap.view,'Incomplete');assert.equal(snap.products.length,0);
-    assert(commands.filter(x=>'view' in x).every(x=>x.view==='Incomplete'));
+    const snap=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'123456',operation:'price'});
+    assert.equal(snap.view,'Inactive');assert.equal(snap.products.length,0);
+    assert(commands.filter(x=>'view' in x).every(x=>x.view==='Inactive'));
   }finally{restore();}
 });
 
@@ -97,7 +97,7 @@ test('Inactive multi-variant Goods ID retains each distinct SKU across pages',as
     return {ok:true,data:{clicked:true}};
   };
   try{
-    for(const operation of ['price','stock']){
+    for(const operation of ['price']){
       current=0;const snap=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070853918431',operation});
       assert.equal(snap.view,'Inactive');assert.equal(snap.pagesScanned,2);
       assert.equal(snap.products.length,4);
@@ -105,11 +105,11 @@ test('Inactive multi-variant Goods ID retains each distinct SKU across pages',as
         ['162594576924796','162594576940988','162594576957372']);
       assert.deepEqual(snap.products.map(p=>p.orderIndex),[0,1,2,3]);
     }
-    assert.equal(seen.filter(s=>s==='NEXT_SELLER_OP_PAGE').length,2);
+    assert.equal(seen.filter(s=>s==='NEXT_SELLER_OP_PAGE').length,1);
   }finally{restore();}
 });
 
-test('Inactive 8 SKU(s) in total on one page: Price and Stock return 8 rows without Next',async()=>{
+test('Inactive 8 SKU(s) in total on one page: Price returns 8 rows without Next',async()=>{
   mockChrome([tab]);const seen=[];
   const goods='610525220023592';
   const products=Array.from({length:8},(_,i)=>product(goods,String(162594576924796+i)));
@@ -123,7 +123,7 @@ test('Inactive 8 SKU(s) in total on one page: Price and Stock return 8 rows with
     return {ok:true,data:{clicked:true}};
   };
   try {
-    for(const operation of ['price','stock']){
+    for(const operation of ['price']){
       const snapshot=await readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070853918431',operation});
       assert.equal(snapshot.view,'Inactive');
       assert.equal(snapshot.complete,true);
@@ -133,7 +133,7 @@ test('Inactive 8 SKU(s) in total on one page: Price and Stock return 8 rows with
       assert.equal(new Set(snapshot.products.map(p=>p.goodsId)).size,1);
       assert.equal(new Set(snapshot.products.map(p=>p.skuIds[0])).size,8);
     }
-    assert.equal(seen.filter(type=>type==='READ_SELLER_OP_PAGE').length,2);
+    assert.equal(seen.filter(type=>type==='READ_SELLER_OP_PAGE').length,1);
     assert.equal(seen.filter(type=>type==='NEXT_SELLER_OP_PAGE').length,0);
   }finally{restore();}
 });
@@ -148,7 +148,7 @@ test('A repeated Goods ID without any SKU fails closed across pages',async()=>{
     }}};
     return {ok:true,data:{clicked:true}};
   };
-  try {await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'123456',operation:'stock'}),/SKU ID is missing/);}
+  try {await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'123456',operation:'price'}),/SKU ID is missing/);}
   finally{restore();}
 });
 
@@ -156,10 +156,10 @@ test('Rejects wrong selected window and tab navigation out of Seller Products',a
   mockChrome([tab]);let sent=0;
   chromeDependencies.send=async()=>{sent++;return {ok:true,data:{clicked:true}};};
   try {
-    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:88,sellerMallId:'123',operation:'category'}),/no longer the original Seller Products page/);
+    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:88,sellerMallId:'123',operation:'price'}),/no longer the original Seller Products page/);
     assert.equal(sent,0);
     globalThis.chrome.tabs.get=async()=>({...tab,pendingUrl:'https://seller.temu.com/product-info.html?goods_id=777'});
-    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'123',operation:'category'}),/no longer the original Seller Products page/);
+    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'123',operation:'price'}),/no longer the original Seller Products page/);
     assert.equal(sent,0);
   }finally{restore();}
 });
@@ -185,7 +185,7 @@ test('Read-only Seller scan aborts and exposes no mixed-shop snapshot when Mall 
     return {ok:true,data:{clicked:true}};
   };
   try {
-    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070854014183',operation:'category'},async()=>{
+    await assert.rejects(()=>readSellerOperations({tabId:123,windowId:4,sellerMallId:'741070854014183',operation:'price'},async()=>{
       guards++;if(guards>4)throw new Error('SELLER_SHOP_CHANGED');
     }),/SELLER_SHOP_CHANGED/);
     assert(guards>4);

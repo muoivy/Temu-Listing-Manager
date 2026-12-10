@@ -58,6 +58,7 @@ await cp(path.join(root,'public'),dist,{recursive:true});
 await cp(path.join(root,'src/dashboard/dashboard.css'),path.join(dist,'dashboard.css'));
 await cp(path.join(root,'src/pricing/pricing.css'),path.join(dist,'pricing.css'));
 await cp(path.join(root,'src/source-research/source-research.css'),path.join(dist,'source-research.css'));
+await cp(path.join(root,'src/dashboard/gallery-manager.css'),path.join(dist,'gallery-manager.css'));
 
 const entries=[
   ['src/background/index.ts','background.js'],
@@ -65,6 +66,7 @@ const entries=[
   ['src/dashboard/index.ts','dashboard.js'],
   ['src/pricing/page.ts','pricing.js'],
   ['src/source-research/page.ts','source-research.js'],
+  ['src/popup/index.ts','product-capture.js'],
 ];
 for(const [source,name] of entries) {
   const output=path.join(dist,name);

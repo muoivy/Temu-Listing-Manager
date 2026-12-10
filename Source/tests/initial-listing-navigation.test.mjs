@@ -7,21 +7,21 @@ import {readFile} from 'node:fs/promises';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const read=file=>readFile(path.join(root,file),'utf8');
 
-test('Five Seller buttons; Queue controls move ABOVE the single Seller table, no separate per-item table',async()=>{
+test('Three Seller buttons; Queue controls move ABOVE the single Seller table, no separate per-item table',async()=>{
   const html=await read('public/dashboard.html');
-  const ids=['ops-initial','ops-inactive-edit','ops-category','ops-price','ops-stock'];
+  const ids=['ops-initial','ops-inactive-edit','ops-price'];
   const positions=ids.map(id=>html.indexOf(`id="${id}"`));
   assert(positions.every(position=>position>0));
   assert.deepEqual(positions,[...positions].sort((a,b)=>a-b));
   assert.match(html,/id="ops-initial"[^>]*aria-controls="initial-listing-workspace"/);
-  assert.match(html,/id="ops-initial"[^>]*>\s*<span>Chỉnh sửa sản phẩm<\/span><small>Quét &amp; Hàng đợi · Incomplete<\/small>/);
+  assert.match(html,/id="ops-initial"[^>]*>\s*<span>Chỉnh sửa sản phẩm \(tab Incomplete\)<\/span><small>Quét &amp; hàng đợi<\/small>/);
   assert.equal((html.match(/id="initial-listing-workspace"/g)??[]).length,1);
   assert.match(html,/id="initial-listing-workspace"[^>]*hidden/);
   assert.doesNotMatch(html,/id="initial-listing-panel"|Đăng bán ban đầu · Hàng đợi Seller Incomplete/);
   assert.doesNotMatch(html,/id="scan-seller"|id="target-preview"|id="target-rows"|id="target-summary"/);
   const controls=html.indexOf('id="initial-listing-workspace"');
   const sellerTable=html.indexOf('id="seller-ops-rows"');
-  const lastButton=html.indexOf('id="ops-stock"');
+  const lastButton=html.indexOf('id="ops-price"');
   const closing=html.indexOf('  </section>\n  <section class="hint">');
   assert(lastButton<controls && controls<sellerTable && sellerTable<closing);
   for(const id of ['batch-mall-status','target-status','start','pause','resume','retry','check-result','reset',
@@ -65,23 +65,22 @@ test('Ready/Paused/Running checkpoints are displayed without rescanning or overw
   assert.match(js,/\$<HTMLButtonElement>\('start'\)\.disabled \|\|= deleteMode\|\|!correctBatch\|\|Boolean\(s\?\.batchId/);
 });
 
-test('Five mutually exclusive Seller actions preserve read-only Category/Stock and the original inline Initial Listing queue',async()=>{
+test('Three mutually exclusive Seller actions preserve Price Update and the original inline Initial Listing queue',async()=>{
   const [css,js,html]=await Promise.all([read('src/dashboard/dashboard.css'),read('src/dashboard/index.ts'),read('public/dashboard.html')]);
-  assert.match(css,/\.seller-operation-buttons\{[^}]*grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
+  assert.match(css,/\.seller-operation-buttons\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
   assert.match(css,/@media\(max-width:1100px\)\{\.seller-operation-buttons\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(css,/@media\(max-width:650px\)\{\.seller-operation-buttons\{grid-template-columns:1fr/);
   assert.match(css,/\.initial-listing-workspace\[hidden\]\{display:none!important\}/);
-  assert.match(js,/const SELLER_ACTION_BUTTONS=\['ops-initial','ops-inactive-edit','ops-category','ops-price','ops-stock'\]/);
+  assert.match(js,/const SELLER_ACTION_BUTTONS=\['ops-initial','ops-inactive-edit','ops-price'\]/);
   assert.match(js,/\$<HTMLElement>\('initial-listing-workspace'\)\.hidden=selected!=='ops-initial'&&selected!=='ops-inactive-edit'/);
   assert.match(js,/button\.setAttribute\('aria-pressed',String\(active\)\)/);
-  assert.match(js,/selectSellerAction\(button\)/);
+  assert.match(js,/selectSellerAction\('ops-price'\)/);
   assert.match(js,/initial\?initialTargetPreviewRows\(initial\.targets\):\[\]/);
   assert.match(js,/filterInitialTargetRows\(allRows,sellerOpsQuery\)/);
   assert.match(js,/ops-workflow-metrics/);
   assert.match(js,/clearSellerOperations\(next/);
-  assert.match(html,/Chỉnh sửa danh mục<\/span><small>Chỉ đọc · Incomplete/);
-  assert.match(html,/Cập nhật giá<\/span><small>Quét &amp; cập nhật · Inactive/);
-  assert.match(html,/Cập nhật tồn kho<\/span><small>Chỉ đọc · Inactive/);
+  assert.match(html,/Chỉnh sửa giá \(tab Inactive\)<\/span><small>Quét &amp; cập nhật/);
+  assert.doesNotMatch(html,/ops-category|ops-stock/);
   assert.match(html,/Đăng lên shop của tôi/);
   assert.doesNotMatch(html,/id="queue-rows"/);
 });

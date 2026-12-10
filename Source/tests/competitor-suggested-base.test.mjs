@@ -144,7 +144,9 @@ test('settings validation rejects malformed data, unsafe models and 100% discoun
 });
 test('rescan preserves manual pricing in IndexedDB',()=>{
   const indexed=fs.readFileSync(path.join(root,'src/database/indexed-db.ts'),'utf8');
-  assert.match(indexed,/pricing:old\?\.pricing/);
+  assert.match(indexed,/store\.put\(mergeProduct\(old,p\)\)/);
+  const mergeSource=fs.readFileSync(path.join(root,'src/database/product-merge.ts'),'utf8');
+  assert.match(mergeSource,/pricing:existing\.pricing/);
   assert.doesNotMatch(indexed,/updateTeebizSource/);
   assert.match(indexed,/store\.put\(\{\.\.\.product,pricing\}\)/);
   assert.match(indexed,/async function|export async function saveSuggestedBaseOverride/);

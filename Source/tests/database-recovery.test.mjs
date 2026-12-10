@@ -181,3 +181,29 @@ test('Receipt synchronization revalidates cached history after a DB connection r
   const db=readFileSync(path.join(root,'src/database/indexed-db.ts'),'utf8');
   assert.doesNotMatch(db,/indexedDB\.deleteDatabase\s*\(/);
 });
+
+
+test('Single Get, image selection, rescan and repeat Get share exactly one durable Product record',async()=>{
+  installFakeStorage();
+  const img0='https://img.kwcdn.com/local-goods-image/test/main.png';
+  const img1='https://img.kwcdn.com/local-goods-image/test/second.png';
+  const img2='https://img.kwcdn.com/local-goods-image/test/third.png';
+  const cap={...makeProduct('777'),imageUrl:img0,imageUrls:[img0,img1,img2],mallId:'123',shopName:'Shop Test',productUrl:'https://www.temu.com/item-g-777.html',captureMethod:'product-detail',capturedAt:'2026-12-10T10:00:00Z',price:25.29,priceText:'$25.29'};
+  try{
+    assert.equal(await dbApi.saveCapturedProduct(cap),'added');
+    await dbApi.saveSuggestedBaseOverride(cap.key,35.12);
+    await dbApi.saveImageSelection(cap.key,[img0,img2],img2);
+    let row=(await dbApi.productsAll())[0];
+    assert.equal(row.imageUrl,img2);assert.deepEqual(row.imageSelection.includedUrls,[img0,img2]);
+    await dbApi.saveScan(makeSession('new-scan'),[{...makeProduct('777'),imageUrl:img0,price:27.00,priceText:'$27.00'}]);
+    row=(await dbApi.productsAll())[0];
+    assert.equal(row.imageUrl,img2);assert.deepEqual(row.imageUrls,[img0,img1,img2]);
+    assert.equal(row.pricing.manualBasePrice,35.12);
+    assert.equal(row.captureMethod,'product-detail');
+    assert.equal(await dbApi.saveCapturedProduct({...cap,price:26.99,priceText:'$26.99'}),'updated');
+    const all=await dbApi.productsAll();assert.equal(all.length,1);
+    assert.equal(all[0].price,26.99);assert.equal(all[0].imageUrl,img2);
+    assert.equal(all[0].pricing.manualBasePrice,35.12);
+    await assert.rejects(()=>dbApi.saveImageSelection(cap.key,[],img0),error=>error.code==='GALLERY_SELECTION_INVALID');
+  }finally{disconnect();}
+});

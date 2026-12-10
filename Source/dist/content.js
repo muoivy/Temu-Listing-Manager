@@ -627,7 +627,7 @@ function payloadToFile(image) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.STEP_LABELS = exports.LOCAL_ROOT_KEY = exports.DB_VERSION = exports.DB_NAME = exports.DEFAULT_SELLER_MALL_ID = exports.MAX_TITLE_LENGTH = exports.MIN_IMAGE_EDGE = exports.MAX_IMAGE_BYTES = exports.TEMU_ORIGIN = exports.IMAGES_PER_ITEM = exports.DEFAULT_TIMING = exports.STATE_KEY = exports.APP_VERSION = void 0;
-exports.APP_VERSION = '1.3.24';
+exports.APP_VERSION = '1.3.27';
 exports.STATE_KEY = 'topSalesManagerStateV1';
 exports.DEFAULT_TIMING = { stepDelayMs: 3_000, itemDelayMs: 5_000 };
 exports.IMAGES_PER_ITEM = 1;
@@ -2338,12 +2338,10 @@ exports.viewForSellerOperation = viewForSellerOperation;
 exports.decideSellerOperationPage = decideSellerOperationPage;
 const errors_1 = require("../shared/errors");
 function viewForSellerOperation(value) {
-    switch (value) {
-        case 'category': return 'Incomplete';
-        case 'price':
-        case 'stock': return 'Inactive';
-        default: throw new errors_1.AppError('SELLER_OPERATION_INVALID', 'Choose Category Correction, Price Update or Stock Update.');
-    }
+    // Commands received at runtime are untrusted even if TypeScript narrows this union.
+    if (value !== 'price')
+        throw new errors_1.AppError('SELLER_OPERATION_INVALID', 'Only Base Price Update is supported.');
+    return 'Inactive';
 }
 /** Require a complete snapshot: zero-item pages are valid only if Temu itself
  * explicitly reports zero products. Never accept silent partial pagination. */

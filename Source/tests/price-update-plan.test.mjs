@@ -49,7 +49,7 @@ test('accepted pending request blocks re-submit even if the suggested Base chang
   assert.equal(item([effective],[receipt],[source],{...DEFAULT_COMPETITOR_PRICING,promotionPercent:20},[r]).status,'ready');
 });
 test('malformed snapshots rejected and visible price parser accepts only one valid USD amount',()=>{
-  for(const extra of [{operation:'stock'},{view:'Incomplete'},{complete:false},{mallIdVerified:false},{sellerMallId:'bad'},{tabId:0},{capturedAt:'invalid'}])assert.throws(()=>buildPriceUpdatePlan(snapshot([row],extra),[receipt],[source],DEFAULT_COMPETITOR_PRICING,[],now));
+  for(const extra of [{operation:'unsupported'},{view:'Incomplete'},{complete:false},{mallIdVerified:false},{sellerMallId:'bad'},{tabId:0},{capturedAt:'invalid'}])assert.throws(()=>buildPriceUpdatePlan(snapshot([row],extra),[receipt],[source],DEFAULT_COMPETITOR_PRICING,[],now));
   assert.equal(parseSellerBasePrice('$1,234.56'),1234.56);
   for(const input of ['$0.00','99.00','$-1','$1.234','$99 $100','--'])assert.equal(parseSellerBasePrice(input),null);
 });

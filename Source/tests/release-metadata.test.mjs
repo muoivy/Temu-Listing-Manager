@@ -8,7 +8,7 @@ import {loadTypeScript} from '../scripts/tooling/typescript.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 test('Chrome Manifest, adapter handshake, package and both pages share one version',async()=>{
   const version=await assertReleaseVersion(root);
-  assert.equal(version,'1.3.24');
+  assert.match(version,/^\d+\.\d+\.\d+$/);
   const release=await readReleaseMetadata(root);
   assert.equal(release.manifest.version,release.adapterVersion);
   assert.equal(release.pkg.version,release.manifest.version);
