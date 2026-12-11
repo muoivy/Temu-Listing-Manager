@@ -5,6 +5,7 @@ import type {ListingHistoryRecord,SourceProduct} from '../shared/types';
 import {basePriceForLibraryProduct,validateCompetitorPricingSettings} from '../pricing/competitor';
 import type {CompetitorPricingAssumptions} from '../pricing/competitor';
 import {normalizedListingTitle} from './title-normalize';
+import {INACTIVE_RESTRICTIONS_VERSION,inactiveRestrictionsByGoodsId} from './inactive-restrictions';
 import type {SellerOperationSnapshot} from './operations';
 import type {PriceUpdateItem,PriceUpdatePlan,PriceUpdateReceipt} from './price-update-types';
 
@@ -27,6 +28,7 @@ export function buildPriceUpdatePlan(
   const config=validateCompetitorPricingSettings(settings);
   const byTarget=new Map<string,ListingHistoryRecord[]>(),bySource=new Map<string,SourceProduct[]>();
   const goodsRows=new Map<string,number>();
+  const restrictedGoods=inactiveRestrictionsByGoodsId(snapshot.products);
   for(const r of receipts){
     if(r.sellerMallId!==snapshot.sellerMallId)continue;
     const group=byTarget.get(r.targetGoodsId)??[];group.push(r);byTarget.set(r.targetGoodsId,group);
@@ -40,6 +42,8 @@ export function buildPriceUpdatePlan(
       oldBasePrice:parseSellerBasePrice(row.basePrice),newBasePrice:null,page:row.page,
       status:'blocked',reason:'',step:'prepare',submitAttempted:false,confirmAttempted:false};
     const block=(reason:string)=>{item.reason=reason;return item;};
+    const restricted=restrictedGoods.get(row.goodsId);
+    if(restricted)return block(restricted.reason);
     if(goodsRows.get(row.goodsId)!==1||row.skuIds.length>1)
       return block('Sản phẩm có nhiều SKU. Popup có thể áp giá cho các SKU cùng màu; cần xác minh nhóm trước khi tự cập nhật.');
     if(!id(row.goodsId)||!id(skuId))return block('Thiếu Goods ID hoặc SKU ID rõ ràng; chưa thể chọn đúng dòng giá.');
@@ -80,5 +84,5 @@ export function buildPriceUpdatePlan(
     item.status='ready';item.reason='Đã khớp nguồn, shop và SKU; sẵn sàng gửi giá Base đề xuất.';return item;
   });
   return {id:crypto.randomUUID(),sellerMallId:snapshot.sellerMallId,tabId:snapshot.tabId,windowId:snapshot.windowId,
-    capturedAt:snapshot.capturedAt,settings:{...config},items};
+    capturedAt:snapshot.capturedAt,inactiveRestrictionsVersion:INACTIVE_RESTRICTIONS_VERSION,settings:{...config},items};
 }

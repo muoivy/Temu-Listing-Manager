@@ -6,7 +6,7 @@ import {QUEUE_STATE_VI,ITEM_STATE_VI,SCAN_STATE_VI,issueVi,noticeVi} from '../sh
 import {imageOriginPattern} from '../assets/paths';
 import {basePriceForLibraryProduct,validateBaseOverride,validateCompetitorPricingSettings,COMPETITOR_PRICING_SETTINGS_KEY,DEFAULT_COMPETITOR_PRICING} from '../pricing/competitor';
 import type {CompetitorPricingAssumptions} from '../pricing/competitor';
-import {PRICE_ITEM_LABELS,PRICE_QUEUE_LABELS,PRICE_STEP_LABELS,initialListingBlocksPrice,pricePlanForMall,priceQueueLocksSeller,priceItemLabel,filterPriceItems,reconcilePriceSelection,priceControlState} from './price-update-ui';
+import {PRICE_ITEM_LABELS,PRICE_QUEUE_LABELS,PRICE_STEP_LABELS,initialListingBlocksPrice,pricePlanForMall,pricePlanIsCurrent,priceQueueLocksSeller,priceItemLabel,filterPriceItems,reconcilePriceSelection,priceControlState} from './price-update-ui';
 import {LIBRARY_PAGE_SIZE,paginate,pageNumbers} from './pagination';
 import {chooseSellerProductsTab} from './seller-session-selection';
 import {initialTargetPreviewRows,filterInitialTargetRows} from './initial-target-preview';
@@ -397,9 +397,11 @@ function renderPriceControls():void {
   if(state?.plan&&state.plan.sellerMallId!==sellerMallId)note=`Hàng đợi giá thuộc Mall ${state.plan.sellerMallId}. Trở về đúng shop để kiểm tra hoặc tiếp tục; Tạm dừng vẫn dùng được khi đang chạy.`;
   else if(state?.issue)note=issueVi(state.issue.code,state.issue.message);
   else if(current?.error)note=issueVi(current.error.code,current.error.message);
+  else if(plan&&!pricePlanIsCurrent(plan)&&['Ready','Completed'].includes(state?.status??''))
+    note='Bảng giá cũ chưa kiểm tra Review blocked reason và giá đề xuất Apply. Bấm Chỉnh sửa giá (tab Inactive) để quét lại trước khi gửi.';
   else if(state?.status==='Completed')note=`Đã gửi ${sent} mục trong lượt trước. Chọn và gửi tiếp ${items.filter(item=>item.status==='ready').length} mục còn lại mà không cần quét lại. Giá sẽ được kiểm tra trực tiếp trên Seller trước khi sửa; không xác nhận Temu đã duyệt.`;
   txt('price-update-note',note);
-  $<HTMLElement>('price-update-note').classList.toggle('error-message',Boolean(state?.issue||current?.error||state?.plan&&state.plan.sellerMallId!==sellerMallId));
+  $<HTMLElement>('price-update-note').classList.toggle('error-message',Boolean(state?.issue||current?.error||state?.plan&&state.plan.sellerMallId!==sellerMallId||plan&&!pricePlanIsCurrent(plan)&&['Ready','Completed'].includes(state?.status??'')));
 }
 function displaySavedPriceUpdate():void {
   initialSellerPreview=undefined;
@@ -521,7 +523,7 @@ function renderSellerOperations():void {
   const body=$<HTMLTableSectionElement>('seller-ops-rows');body.replaceChildren();
   if(!rows.length) {
     const row=elem('tr'),cell=elem('td','empty',initial&&!initial.targets.length
-      ?initial.view==='Inactive'?'Đã quét Inactive nhưng không có Goods ID hợp lệ.':'Đã quét đủ Seller Incomplete nhưng không có mục nào đạt Product to be completed + giá Base có tích xanh hoặc có nút Edit hợp lệ.'
+      ?initial.view==='Inactive'?'Không có sản phẩm Inactive đủ điều kiện. Các Goods ID có Review blocked reason hoặc giá đề xuất kèm Apply đã bị loại.':'Đã quét đủ Seller Incomplete nhưng không có mục nào đạt Product to be completed + giá Base có tích xanh hoặc có nút Edit hợp lệ.'
       :initial?'Không có mục đủ điều kiện phù hợp. Hãy xóa từ khóa tìm kiếm để xem toàn bộ.'
       :snap?'Không có sản phẩm phù hợp với bộ lọc. Bấm Hiện tất cả để xem toàn bộ.'
       :'Chưa tải sản phẩm Seller. Hãy kết nối shop và chọn chức năng.');
@@ -547,7 +549,7 @@ function renderSellerOperations():void {
     if(p.substatus)status.append(elem('div','ops-goods-id',p.substatus));
     if(initial){
       const statusBadge=elem('span','ops-stage-badge ready',initial.view==='Inactive'?'Có thể chỉnh sửa · Inactive':'Đủ điều kiện chỉnh sửa');
-      statusBadge.title=initial.view==='Inactive'?'Quét Inactive không lọc Status hoặc Base Price; Editor vẫn cần xác minh đúng Goods ID và form.':p.initialPriceEvidence==='edit-action'
+      statusBadge.title=initial.view==='Inactive'?'Không yêu cầu tích xanh Base Price; các Goods ID có Review blocked reason hoặc giá đề xuất kèm Apply đã bị loại từ lúc quét. Editor vẫn cần xác minh đúng Goods ID và form.':p.initialPriceEvidence==='edit-action'
         ?'Product to be completed + giá Base hợp lệ + nút Edit. Chưa có tích xanh; Editor vẫn kiểm tra form trước khi sửa.'
         :'Product to be completed + giá Base tích xanh. Điều kiện này không đồng nghĩa đã Submit.';
       status.append(statusBadge);
@@ -628,7 +630,7 @@ function renderSellerOperations():void {
     txt('ops-count',`${formatN(rows.length)} hiển thị / ${formatN(allRows.length)} mục đủ điều kiện · ${formatN(new Set(allRows.map(p=>p.goodsId)).size)} Goods ID`);
     txt('ops-pages',scan?`${scan.pagesScanned} trang ${initial.view??'Incomplete'}`:'Bản quét trước không khả dụng');
     txt('ops-substatus',scan?`Đã quét ${scan.rowsScanned} dòng · Bỏ qua ${scan.skippedCount} dòng`:'Chỉ hiển thị checkpoint đã lưu; không xác nhận số dòng đã quét');
-    txt('ops-price-status',initial.view==='Inactive'?'Không lọc Status / Giá Base':`Giá tích xanh: ${allRows.filter(p=>p.initialPriceEvidence!=='edit-action').length} · Giá hợp lệ + Edit: ${allRows.filter(p=>p.initialPriceEvidence==='edit-action').length}`);
+    txt('ops-price-status',initial.view==='Inactive'?'Không yêu cầu tích xanh; loại Review blocked / Apply':`Giá tích xanh: ${allRows.filter(p=>p.initialPriceEvidence!=='edit-action').length} · Giá hợp lệ + Edit: ${allRows.filter(p=>p.initialPriceEvidence==='edit-action').length}`);
     $<HTMLElement>('seller-ops-summary').hidden=false;
     txt('ops-page-note',`Shop ${initial.shopLabel} · Mall ${initial.sellerMallId} · ${scan?'Đã quét':'Checkpoint đã lưu'}.`);
   } else txt('ops-page-note','Chưa quét Seller của shop này. Kết quả tạm thời và độc lập với hàng đợi đăng bán ban đầu.');
@@ -754,9 +756,9 @@ async function runInitialSellerScan(view:'Incomplete'|'Inactive'='Incomplete'):P
     selectSellerAction(view==='Inactive'?'ops-inactive-edit':'ops-initial');
     txt('seller-ops-status',`Chỉnh sửa sản phẩm · ${result.targets.length} mục · ${result.sellerScan.rowsScanned} dòng / ${result.sellerScan.pagesScanned} trang.`);
     $<HTMLElement>('seller-ops-status').className='seller-ops-status success';
-    message(`Đã quét Seller Incomplete: ${result.targets.length} mục đủ điều kiện.`,'success');
+    message(`Đã quét Seller ${view}: ${result.targets.length} mục đủ điều kiện.`,'success');
   }catch(error){
-    clearSellerOperations(`Không thể quét Seller Incomplete: ${error instanceof Error?error.message:String(error)}.`);
+    clearSellerOperations(`Không thể quét Seller ${view}: ${error instanceof Error?error.message:String(error)}.`);
     $<HTMLElement>('seller-ops-status').className='seller-ops-status error';
     throw error;
   }

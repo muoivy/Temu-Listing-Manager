@@ -1,3 +1,4 @@
+import {eligibleInactiveEditTargets} from '../seller/inactive-edit-policy';
 import {QueueEngine} from './engine';
 import {PriceUpdateService} from './price-update-service';
 import {openSellerProductsTabs,readSellerOperations} from './seller-operations';
@@ -43,7 +44,13 @@ async function recoverTargetAnchor(target:TargetSnapshot,mallId:string,windowId:
   return updated;
 }
 async function getTargetSnapshot():Promise<TargetSnapshot|undefined> {
-  const saved=await chrome.storage.local.get(TARGET_KEY);return saved[TARGET_KEY] as TargetSnapshot|undefined;
+  const saved=await chrome.storage.local.get(TARGET_KEY);
+  const snapshot=saved[TARGET_KEY] as TargetSnapshot|undefined;
+  // v1.3.28 snapshots did not check Temu's suggested Base Price / Apply.
+  // Never reuse older Inactive eligibility decisions after this rule change.
+  if(snapshot?.view==='Inactive' && snapshot.targets.some(t=>
+    t.inactiveReviewChecked!==true || typeof t.inactivePriceOfferBlocked!=='boolean'))return undefined;
+  return snapshot;
 }
 async function getScanStatus():Promise<ScanStatus> {
   const data=await chrome.storage.local.get(SCAN_KEY),status=data[SCAN_KEY] as ScanStatus|undefined;
@@ -152,7 +159,7 @@ async function scanSeller(windowId:number,sellerMallId:string,selectedTabId?:num
     const prepared=await chromeDependencies.send(tab.id!,reset);
     await assertShop();
     if(!prepared.ok)throw prepared.error??new AppError('SELLER_FIRST_PAGE_FAILED','Could not reset Seller to page 1.');
-    const eligible:SellerTarget[]=[],ids=new Set<string>();
+    const eligible:SellerTarget[]=[],inactiveRows:SellerTarget[]=[],ids=new Set<string>();
     let totalRows:number|undefined,rowsScanned=0,pagesScanned=0;
     for(let page=1;page<=MAX_SELLER_PAGES;page++) {
       await assertShop();
@@ -168,12 +175,14 @@ async function scanSeller(windowId:number,sellerMallId:string,selectedTabId?:num
       }
       for(const item of data.targets){
         if(!/^\d{1,40}$/.test(item.goodsId))throw new AppError('SELLER_ID_INVALID','A Seller row had no valid Goods ID; the scan was not saved.');
-        if(ids.has(item.goodsId)){
-          // Inactive can display several SKU rows under the same Goods ID.
-          // Reserve a product once, but still count every scanned Seller row.
-          if(view==='Inactive'){rowsScanned++;continue;}
-          throw new AppError('SELLER_PAGE_REPEATED','Duplicate Seller Goods IDs were found across pages. Scan stopped to protect order.');
+        if(view==='Inactive'){
+          // Keep ALL SKU rows through the last page: a blocked SKU may appear
+          // after an editable one for the same Goods ID. Filter as a group.
+          inactiveRows.push({...item,page,orderIndex:rowsScanned});
+          rowsScanned++;continue;
         }
+        if(ids.has(item.goodsId))throw new AppError('SELLER_PAGE_REPEATED',
+          'Duplicate Seller Goods IDs were found across pages. Scan stopped to protect order.');
         ids.add(item.goodsId);
         if(item.eligible)eligible.push({...item,page,orderIndex:rowsScanned});
         rowsScanned++;
@@ -189,20 +198,21 @@ async function scanSeller(windowId:number,sellerMallId:string,selectedTabId?:num
       if(!moved.data?.clicked)throw new AppError('SELLER_NEXT_FAILED','Seller Next did not move; the target queue was not saved.');
     }
     if(!rowsScanned)throw new AppError('SELLER_TARGETS_EMPTY','No Seller target rows found.');
-    // Only eligible Seller IDs enter the actual queue. Unqualified rows are
-    // counted for diagnostics but never reserve a selected source.
+    // Only eligible Seller IDs enter the queue. One blocked-review SKU or
+    // one Base Price Apply suggestion excludes the entire Inactive Goods ID.
+    const queueTargets=view==='Inactive'?eligibleInactiveEditTargets(inactiveRows):eligible;
     const snapshot:TargetSnapshot={view,windowId,tabId:tab.id!,sellerMallId:mallId,capturedAt:new Date().toISOString(),
-      targets:eligible,rowsScanned,skippedCount:rowsScanned-eligible.length,pagesScanned,totalRows,complete:true};
+      targets:queueTargets,rowsScanned,skippedCount:rowsScanned-queueTargets.length,pagesScanned,totalRows,complete:true};
     await requireSellerShopTab({tabId:tab.id!,windowId,sellerMallId:mallId});
     await chrome.storage.local.set({[TARGET_KEY]:snapshot});
-    if(state.status==='Paused'&&state.targetView===view&&state.notice?.includes('targets exhausted')&&eligible.length)
-      await engine.command({type:'ADD_TARGETS',targets:eligible});
+    if(state.status==='Paused'&&state.targetView===view&&state.notice?.includes('targets exhausted')&&queueTargets.length)
+      await engine.command({type:'ADD_TARGETS',targets:queueTargets});
     // Return Seller to page 1 so the next action begins from a predictable view.
     // A failure here must not invalidate the verified snapshot already saved.
     try {const restore:ContentRequest={channel:'top-sales-manager/content',runId:'target-scan',commandId:`restore:${uuid()}`,action:{type:'RESET_TARGET_PAGE',view}};
       await chromeDependencies.send(tab.id!,restore);}catch{/* Snapshot is already complete. */}
-    return {ok:true,targetView:view,targets:eligible,sellerScan:{rowsScanned,eligibleCount:eligible.length,skippedCount:rowsScanned-eligible.length,pagesScanned,totalRows,complete:true},
-      note:`Scanned ${rowsScanned} Seller rows across ${pagesScanned} page(s); queued ${eligible.length} eligible targets (${rowsScanned-eligible.length} filtered).`};
+    return {ok:true,targetView:view,targets:queueTargets,sellerScan:{rowsScanned,eligibleCount:queueTargets.length,skippedCount:rowsScanned-queueTargets.length,pagesScanned,totalRows,complete:true},
+      note:`Scanned ${rowsScanned} Seller rows across ${pagesScanned} page(s); queued ${queueTargets.length} eligible targets (${rowsScanned-queueTargets.length} filtered).`};
   });
 }
 async function createAndStart(keys:string[],windowId:number,sellerMallId:string):Promise<DashboardResponse> {

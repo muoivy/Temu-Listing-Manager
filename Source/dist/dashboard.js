@@ -548,10 +548,12 @@ function renderPriceControls() {
         note = (0, ui_vi_1.issueVi)(state.issue.code, state.issue.message);
     else if (current?.error)
         note = (0, ui_vi_1.issueVi)(current.error.code, current.error.message);
+    else if (plan && !(0, price_update_ui_1.pricePlanIsCurrent)(plan) && ['Ready', 'Completed'].includes(state?.status ?? ''))
+        note = 'Bảng giá cũ chưa kiểm tra Review blocked reason và giá đề xuất Apply. Bấm Chỉnh sửa giá (tab Inactive) để quét lại trước khi gửi.';
     else if (state?.status === 'Completed')
         note = `Đã gửi ${sent} mục trong lượt trước. Chọn và gửi tiếp ${items.filter(item => item.status === 'ready').length} mục còn lại mà không cần quét lại. Giá sẽ được kiểm tra trực tiếp trên Seller trước khi sửa; không xác nhận Temu đã duyệt.`;
     txt('price-update-note', note);
-    $('price-update-note').classList.toggle('error-message', Boolean(state?.issue || current?.error || state?.plan && state.plan.sellerMallId !== sellerMallId));
+    $('price-update-note').classList.toggle('error-message', Boolean(state?.issue || current?.error || state?.plan && state.plan.sellerMallId !== sellerMallId || plan && !(0, price_update_ui_1.pricePlanIsCurrent)(plan) && ['Ready', 'Completed'].includes(state?.status ?? '')));
 }
 function displaySavedPriceUpdate() {
     initialSellerPreview = undefined;
@@ -717,7 +719,7 @@ function renderSellerOperations() {
     body.replaceChildren();
     if (!rows.length) {
         const row = elem('tr'), cell = elem('td', 'empty', initial && !initial.targets.length
-            ? initial.view === 'Inactive' ? 'Đã quét Inactive nhưng không có Goods ID hợp lệ.' : 'Đã quét đủ Seller Incomplete nhưng không có mục nào đạt Product to be completed + giá Base có tích xanh hoặc có nút Edit hợp lệ.'
+            ? initial.view === 'Inactive' ? 'Không có sản phẩm Inactive đủ điều kiện. Các Goods ID có Review blocked reason hoặc giá đề xuất kèm Apply đã bị loại.' : 'Đã quét đủ Seller Incomplete nhưng không có mục nào đạt Product to be completed + giá Base có tích xanh hoặc có nút Edit hợp lệ.'
             : initial ? 'Không có mục đủ điều kiện phù hợp. Hãy xóa từ khóa tìm kiếm để xem toàn bộ.'
                 : snap ? 'Không có sản phẩm phù hợp với bộ lọc. Bấm Hiện tất cả để xem toàn bộ.'
                     : 'Chưa tải sản phẩm Seller. Hãy kết nối shop và chọn chức năng.');
@@ -750,7 +752,7 @@ function renderSellerOperations() {
                 status.append(elem('div', 'ops-goods-id', p.substatus));
             if (initial) {
                 const statusBadge = elem('span', 'ops-stage-badge ready', initial.view === 'Inactive' ? 'Có thể chỉnh sửa · Inactive' : 'Đủ điều kiện chỉnh sửa');
-                statusBadge.title = initial.view === 'Inactive' ? 'Quét Inactive không lọc Status hoặc Base Price; Editor vẫn cần xác minh đúng Goods ID và form.' : p.initialPriceEvidence === 'edit-action'
+                statusBadge.title = initial.view === 'Inactive' ? 'Không yêu cầu tích xanh Base Price; các Goods ID có Review blocked reason hoặc giá đề xuất kèm Apply đã bị loại từ lúc quét. Editor vẫn cần xác minh đúng Goods ID và form.' : p.initialPriceEvidence === 'edit-action'
                     ? 'Product to be completed + giá Base hợp lệ + nút Edit. Chưa có tích xanh; Editor vẫn kiểm tra form trước khi sửa.'
                     : 'Product to be completed + giá Base tích xanh. Điều kiện này không đồng nghĩa đã Submit.';
                 status.append(statusBadge);
@@ -845,7 +847,7 @@ function renderSellerOperations() {
         txt('ops-count', `${formatN(rows.length)} hiển thị / ${formatN(allRows.length)} mục đủ điều kiện · ${formatN(new Set(allRows.map(p => p.goodsId)).size)} Goods ID`);
         txt('ops-pages', scan ? `${scan.pagesScanned} trang ${initial.view ?? 'Incomplete'}` : 'Bản quét trước không khả dụng');
         txt('ops-substatus', scan ? `Đã quét ${scan.rowsScanned} dòng · Bỏ qua ${scan.skippedCount} dòng` : 'Chỉ hiển thị checkpoint đã lưu; không xác nhận số dòng đã quét');
-        txt('ops-price-status', initial.view === 'Inactive' ? 'Không lọc Status / Giá Base' : `Giá tích xanh: ${allRows.filter(p => p.initialPriceEvidence !== 'edit-action').length} · Giá hợp lệ + Edit: ${allRows.filter(p => p.initialPriceEvidence === 'edit-action').length}`);
+        txt('ops-price-status', initial.view === 'Inactive' ? 'Không yêu cầu tích xanh; loại Review blocked / Apply' : `Giá tích xanh: ${allRows.filter(p => p.initialPriceEvidence !== 'edit-action').length} · Giá hợp lệ + Edit: ${allRows.filter(p => p.initialPriceEvidence === 'edit-action').length}`);
         $('seller-ops-summary').hidden = false;
         txt('ops-page-note', `Shop ${initial.shopLabel} · Mall ${initial.sellerMallId} · ${scan ? 'Đã quét' : 'Checkpoint đã lưu'}.`);
     }
@@ -989,10 +991,10 @@ async function runInitialSellerScan(view = 'Incomplete') {
         selectSellerAction(view === 'Inactive' ? 'ops-inactive-edit' : 'ops-initial');
         txt('seller-ops-status', `Chỉnh sửa sản phẩm · ${result.targets.length} mục · ${result.sellerScan.rowsScanned} dòng / ${result.sellerScan.pagesScanned} trang.`);
         $('seller-ops-status').className = 'seller-ops-status success';
-        message(`Đã quét Seller Incomplete: ${result.targets.length} mục đủ điều kiện.`, 'success');
+        message(`Đã quét Seller ${view}: ${result.targets.length} mục đủ điều kiện.`, 'success');
     }
     catch (error) {
-        clearSellerOperations(`Không thể quét Seller Incomplete: ${error instanceof Error ? error.message : String(error)}.`);
+        clearSellerOperations(`Không thể quét Seller ${view}: ${error instanceof Error ? error.message : String(error)}.`);
         $('seller-ops-status').className = 'seller-ops-status error';
         throw error;
     }
@@ -1425,7 +1427,7 @@ function filterSellerWorkflow(rows, stage, query) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.STEP_LABELS = exports.LOCAL_ROOT_KEY = exports.DB_VERSION = exports.DB_NAME = exports.DEFAULT_SELLER_MALL_ID = exports.MAX_TITLE_LENGTH = exports.MIN_IMAGE_EDGE = exports.MAX_IMAGE_BYTES = exports.TEMU_ORIGIN = exports.IMAGES_PER_ITEM = exports.DEFAULT_TIMING = exports.STATE_KEY = exports.APP_VERSION = void 0;
-exports.APP_VERSION = '1.3.27';
+exports.APP_VERSION = '1.3.30';
 exports.STATE_KEY = 'topSalesManagerStateV1';
 exports.DEFAULT_TIMING = { stepDelayMs: 3_000, itemDelayMs: 5_000 };
 exports.IMAGES_PER_ITEM = 1;
@@ -1756,6 +1758,7 @@ function basePriceForLibraryProduct(competitorPrice, manualOverride, settings = 
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PRICE_STEP_LABELS = exports.PRICE_QUEUE_LABELS = exports.PRICE_ITEM_LABELS = void 0;
+exports.pricePlanIsCurrent = pricePlanIsCurrent;
 exports.pricePlanForMall = pricePlanForMall;
 exports.initialListingBlocksPrice = initialListingBlocksPrice;
 exports.priceHasUncertainResult = priceHasUncertainResult;
@@ -1764,6 +1767,7 @@ exports.priceItemLabel = priceItemLabel;
 exports.filterPriceItems = filterPriceItems;
 exports.reconcilePriceSelection = reconcilePriceSelection;
 exports.priceControlState = priceControlState;
+const inactive_restrictions_1 = require("../seller/inactive-restrictions");
 exports.PRICE_ITEM_LABELS = {
     ready: 'Sẵn sàng cập nhật', blocked: 'Chưa đủ điều kiện', unchanged: 'Giá đã đúng',
     pending: 'Đã có yêu cầu · Chờ Temu xử lý', running: 'Đang cập nhật',
@@ -1775,6 +1779,9 @@ exports.PRICE_QUEUE_LABELS = {
 exports.PRICE_STEP_LABELS = {
     prepare: 'Mở form và nhập giá', submit: 'Gửi giá', confirm: 'Xác nhận điều chỉnh', dismiss: 'Đóng thông báo kết quả', done: 'Đã xử lý'
 };
+function pricePlanIsCurrent(plan) {
+    return plan?.inactiveRestrictionsVersion === inactive_restrictions_1.INACTIVE_RESTRICTIONS_VERSION;
+}
 function pricePlanForMall(state, mallId) {
     return mallId && state?.plan?.sellerMallId === mallId ? state.plan : undefined;
 }
@@ -1809,7 +1816,7 @@ function reconcilePriceSelection(state, mallId, previousKey, selected) {
     const key = `${mallId}:${plan.id}:${state.status === 'Completed' ? 'completed' : 'active'}`;
     if (!['Ready', 'Completed'].includes(state.status))
         return { key, selected: new Set(state.selectedIds) };
-    const ready = new Set(plan.items.filter(item => item.status === 'ready').map(item => item.id));
+    const ready = new Set(pricePlanIsCurrent(plan) ? plan.items.filter(item => item.status === 'ready').map(item => item.id) : []);
     // The Completed transition changes the selection key exactly once. This
     // chooses untouched rows without overriding subsequent user deselection.
     return { key, selected: key === previousKey ? new Set([...selected].filter(id => ready.has(id))) : ready };
@@ -1822,8 +1829,8 @@ function priceControlState(state, mallId, selected, busy = false, initialRunning
     const blocked = busy || initialRunning;
     return {
         selectedReady,
-        select: !blocked && Boolean(plan) && ['Ready', 'Completed'].includes(state?.status ?? ''),
-        start: !blocked && Boolean(plan) && ['Ready', 'Completed'].includes(state?.status ?? '') && selectedReady.length > 0,
+        select: !blocked && pricePlanIsCurrent(plan) && ['Ready', 'Completed'].includes(state?.status ?? ''),
+        start: !blocked && pricePlanIsCurrent(plan) && ['Ready', 'Completed'].includes(state?.status ?? '') && selectedReady.length > 0,
         pause: !busy && state?.status === 'Running',
         resume: !blocked && Boolean(plan) && paused && !uncertain && !items.some(item => item.status === 'error'),
         retry: !blocked && Boolean(plan) && paused && !uncertain && items.some(item => item.status === 'error'),
@@ -1834,6 +1841,50 @@ function priceControlState(state, mallId, selected, busy = false, initialRunning
 
 },
 8:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.INACTIVE_RESTRICTIONS_VERSION = void 0;
+exports.hasReviewBlockedReason = hasReviewBlockedReason;
+exports.inactiveRowRestriction = inactiveRowRestriction;
+exports.inactiveRestrictionsByGoodsId = inactiveRestrictionsByGoodsId;
+/** Shared safety policy for every write initiated from Seller Products > Inactive.
+ * Product editing and Base Price updating must evaluate the same row evidence.
+ * The version is stored on new Price plans to reject pre-policy previews. */
+exports.INACTIVE_RESTRICTIONS_VERSION = 1;
+function hasReviewBlockedReason(text) {
+    return typeof text === 'string' && /review\s*blocked\s*reason/i.test(text);
+}
+/** An exact visible Apply control must be read from the row's BASE PRICE cell
+ * by operations-reader. Never match a site-wide Apply button. */
+function inactiveRowRestriction(row) {
+    if (hasReviewBlockedReason(row.substatus))
+        return {
+            code: 'review-blocked', reason: 'Review blocked reason: Temu đang chặn đánh giá sản phẩm; không chỉnh sửa trong tab Inactive.'
+        };
+    if (row.priceOfferApply === true)
+        return {
+            code: 'price-suggestion-apply', reason: 'Giá Base có đề xuất kèm nút Apply; không chỉnh sửa sản phẩm hoặc giá trong tab Inactive.'
+        };
+    if (row.priceOfferApply !== false)
+        return {
+            code: 'not-checked', reason: 'Chưa xác minh trạng thái Apply trong ô Base Price; hãy quét lại tab Inactive.'
+        };
+    return undefined;
+}
+/** The scope of both operations is Goods ID. If even one of its SKU rows is
+ * blocked, reject the entire Goods ID regardless of row/page order. */
+function inactiveRestrictionsByGoodsId(rows) {
+    const restricted = new Map();
+    for (const row of rows) {
+        const rule = inactiveRowRestriction(row);
+        if (rule && !restricted.has(row.goodsId))
+            restricted.set(row.goodsId, rule);
+    }
+    return restricted;
+}
+
+},
+9:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LIBRARY_PAGE_SIZE = void 0;
@@ -1863,7 +1914,7 @@ function pageNumbers(page, totalPages) {
 }
 
 },
-9:function(require,module,exports){
+10:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.chooseSellerProductsTab = chooseSellerProductsTab;
@@ -1881,7 +1932,7 @@ function chooseSellerProductsTab(tabs, preferredTabId, preferredMallId) {
 }
 
 },
-10:function(require,module,exports){
+11:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.initialTargetPreviewRows = initialTargetPreviewRows;
@@ -1912,7 +1963,7 @@ function filterInitialTargetRows(rows, query) {
 }
 
 },
-11:function(require,module,exports){
+12:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.initialQueueOverlayByGoodsId = initialQueueOverlayByGoodsId;
@@ -1956,7 +2007,7 @@ function initialQueueOverlayByGoodsId(targets, state, mallId) {
 }
 
 },
-12:function(require,module,exports){
+13:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.attachGalleryManager = attachGalleryManager;
@@ -2091,7 +2142,7 @@ function attachGalleryManager(save) {
 }
 
 },
-13:function(require,module,exports){
+14:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.galleryForProduct = galleryForProduct;
@@ -2172,7 +2223,7 @@ function withImageSelection(product, includedUrls, mainUrl, now) {
 }
 
 },
-14:function(require,module,exports){
+15:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.detailGoodsId = detailGoodsId;
@@ -2252,7 +2303,7 @@ function normalizeProductCapture(fields, realTabUrl, now = new Date().toISOStrin
 }
 
 },
-15:function(require,module,exports){
+16:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.isTemuShopUrl = isTemuShopUrl;
@@ -2363,7 +2414,7 @@ function validateSelectionOrder(products) {
 }
 
 },
-16:function(require,module,exports){
+17:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ACTIVE_SCAN_MODE = void 0;
@@ -2374,7 +2425,7 @@ function sortScannedRows(rows) {
 }
 
 },
-17:function(require,module,exports){
+18:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_LIBRARY_FILTERS = void 0;
@@ -2445,7 +2496,7 @@ function filterLibraryProducts(products, f, submittedIds) {
 }
 
 }};
-const deps={"0":{"../seller/operations-workflow":1,"../shared/config":2,"../shared/ui-vi":3,"../assets/paths":4,"../pricing/competitor":6,"./price-update-ui":7,"./pagination":8,"./seller-session-selection":9,"./initial-target-preview":10,"./initial-queue-overlay":11,"./gallery-manager":12,"../database/product-merge":13,"../library/filter-sort":17},"1":{},"2":{},"3":{},"4":{"../shared/errors":5},"5":{},"6":{},"7":{},"8":{},"9":{},"10":{},"11":{},"12":{"../database/product-merge":13,"../assets/paths":4},"13":{"../product-capture/model":14,"../assets/paths":4},"14":{"../shared/errors":5,"../database/models":15,"../assets/paths":4},"15":{"../shared/errors":5,"../assets/paths":4,"../scanner/scan-mode":16},"16":{},"17":{}};
+const deps={"0":{"../seller/operations-workflow":1,"../shared/config":2,"../shared/ui-vi":3,"../assets/paths":4,"../pricing/competitor":6,"./price-update-ui":7,"./pagination":9,"./seller-session-selection":10,"./initial-target-preview":11,"./initial-queue-overlay":12,"./gallery-manager":13,"../database/product-merge":14,"../library/filter-sort":18},"1":{},"2":{},"3":{},"4":{"../shared/errors":5},"5":{},"6":{},"7":{"../seller/inactive-restrictions":8},"8":{},"9":{},"10":{},"11":{},"12":{},"13":{"../database/product-merge":14,"../assets/paths":4},"14":{"../product-capture/model":15,"../assets/paths":4},"15":{"../shared/errors":5,"../database/models":16,"../assets/paths":4},"16":{"../shared/errors":5,"../assets/paths":4,"../scanner/scan-mode":17},"17":{},"18":{}};
 const cache={};
 function load(id){if(cache[id])return cache[id].exports;const m={exports:{}};cache[id]=m;modules[id]((s)=>{const dep=deps[id][s];if(dep===undefined)throw Error('Missing module '+s);return load(dep);},m,m.exports);return m.exports;}
 load(0);

@@ -10,7 +10,7 @@ const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const ui=loadTs(path.join(root,'src/dashboard/price-update-ui.ts'));
 const mall='741070853862651',otherMall='741070854014177';
 const item=(id,extra={})=>({id,goodsId:`6105724646530${id}`,skuId:`1589180849373${id}`,skuIds:[`1589180849373${id}`],productTitle:`Item ${id}`,sourceKey:`90:100${id}`,sourceGoodsId:`100${id}`,oldBasePrice:99,newBasePrice:35.12,priceOrigin:'estimated',page:1,status:'ready',reason:'Đã đối chiếu nguồn',step:'prepare',submitAttempted:false,confirmAttempted:false,...extra});
-const state=(extra={})=>({schema:1,revision:1,status:'Ready',selectedIds:[],pauseRequested:false,receipts:[],updatedAt:new Date().toISOString(),plan:{id:'plan1',sellerMallId:mall,tabId:101,windowId:1,capturedAt:new Date().toISOString(),settings:{model:'promotion-plus-add-on',estimatedAddOnUsd:3,targetDifferenceUsd:0,promotionPercent:15},items:[item('1'),item('2'),item('3',{status:'blocked',reason:'Nhiều SKU cùng sản phẩm'})]},...extra});
+const state=(extra={})=>({schema:1,revision:1,status:'Ready',selectedIds:[],pauseRequested:false,receipts:[],updatedAt:new Date().toISOString(),plan:{id:'plan1',inactiveRestrictionsVersion:1,sellerMallId:mall,tabId:101,windowId:1,capturedAt:new Date().toISOString(),settings:{model:'promotion-plus-add-on',estimatedAddOnUsd:3,targetDifferenceUsd:0,promotionPercent:15},items:[item('1'),item('2'),item('3',{status:'blocked',reason:'Nhiều SKU cùng sản phẩm'})]},...extra});
 
 test('Only current Mall receives preview and eligible selection, never a same-title other shop',()=>{
   const current=state();

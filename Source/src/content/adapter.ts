@@ -1,3 +1,4 @@
+import {inactiveEditTarget} from '../seller/inactive-edit-policy';
 import { APP_VERSION, MAX_IMAGE_BYTES, MAX_TITLE_LENGTH, TEMU_ORIGIN } from '../shared/config';
 import { AppError, toIssue } from '../shared/errors';
 import type { ContentRequest, ContentResult, EvidenceEvent, ImagePayload, SubmissionEvidence } from '../shared/types';
@@ -127,7 +128,7 @@ export class TemuAdapter {
         case 'SCAN_TARGET_PAGE': {
           if(action.view==='Inactive'){
             const p=readSellerOperationsPage('Inactive');
-            const targets=p.products.map((r,index)=>({goodsId:r.goodsId,orderIndex:index,eligible:true,statusText:'Inactive',approvedBasePrice:false,page:p.currentPage??1,productTitle:r.productTitle,skuIds:r.skuIds,category:r.category,basePrice:r.basePrice,quantity:r.quantity}));
+            const targets=p.products.map((r,index)=>inactiveEditTarget(r,index));
             return {ok:true,data:{targets,pageSignature:p.pageSignature,hasNext:p.hasNext,paginationUncertain:p.paginationUncertain,currentPage:p.currentPage,totalRows:p.totalRows}};
           }
           await ensureIncompleteForScan();

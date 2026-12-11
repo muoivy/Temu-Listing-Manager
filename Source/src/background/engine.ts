@@ -369,8 +369,15 @@ export class QueueEngine {
         }
         const target=this.state.targets.find(t=>t.goodsId===current.goodsId);
         if(!target)throw new AppError('TARGET_RESERVATION_MISSING','The current target reservation was lost.');
-        if(!target.eligible || (this.state.targetView!=='Inactive' && !target.approvedBasePrice) || this.state.completionHistory[current.goodsId]) {
-          await this.skipTarget(current.goodsId,target.orderIndex,!target.eligible || (this.state.targetView!=='Inactive' && !target.approvedBasePrice)
+        // Existing checkpoints may lack either safety check; do not open
+        // an Editor from a stale Inactive queue, even on Resume/Retry.
+        if(this.state.targetView==='Inactive' &&
+          (target.inactiveReviewChecked!==true || typeof target.inactivePriceOfferBlocked!=='boolean'))
+          throw new AppError('INACTIVE_EDIT_RESCAN_REQUIRED',
+            'Hàng đợi Inactive cũ chưa kiểm tra Review blocked reason hoặc giá đề xuất Apply. Hãy xóa hàng đợi cũ và quét lại Inactive trước khi chỉnh sửa.');
+        if(!target.eligible || (this.state.targetView==='Inactive' && target.inactivePriceOfferBlocked===true)
+          || (this.state.targetView!=='Inactive' && !target.approvedBasePrice) || this.state.completionHistory[current.goodsId]) {
+          await this.skipTarget(current.goodsId,target.orderIndex,!target.eligible || (this.state.targetView==='Inactive' && target.inactivePriceOfferBlocked===true) || (this.state.targetView!=='Inactive' && !target.approvedBasePrice)
             ?'Not eligible in saved snapshot':'Already submitted by this extension');
           continue;
         }

@@ -1,3 +1,27 @@
+## [1.3.30] - 2026-12-11 - Shared Inactive restrictions for Product Edit and Base Price Update
+
+- Centralized the two Inactive do-not-edit rules in `src/seller/inactive-restrictions.ts`: `Review blocked reason` in the Status cell, and a visible exact `Apply` price offer scoped to the same row's Base Price cell.
+- Both the Product Edit target scanner and the Base Price Update planner reject the entire Seller Goods ID if any of its SKU rows match either rule; blocked price rows remain visible as ineligible in the preview, never selectable for sending.
+- Price Editor now rechecks the shared rule on the live Seller row before clicking the Base Price edit button or sending price changes. This protects against changes since the scan.
+- Previous Price Update previews without `inactiveRestrictionsVersion` cannot start another batch, and the Dashboard disables their selection and Start controls until the user explicitly refreshes the Inactive preview. Saved receipts and history are preserved.
+- Preserved Incomplete editing, pricing formulas, library/gallery, existing queue/receipt storage schemas, and Chrome permissions; added shared-policy and stale-preview regression tests.
+- Offline validation: build/release check passed, 405 passing tests, 5 skipped; two DOM suites requiring `jsdom` could not run here. Not validated on a live Temu Seller session.
+
+## [1.3.29] - 2026-12-11 - Skip Base Price Apply suggestions in Inactive Product Edit
+
+- On Seller Products / Inactive, exclude Goods IDs where any SKU Base Price cell has a visible exact `Apply` offer for a proposed price. The original Base value or price pencil alone does not block a row.
+- This rule combines with the existing `Review blocked reason` exclusion and applies to the full Goods ID before the Listing Queue is saved.
+- New snapshots record a typed Apply-check result; older saved Inactive checkpoints are not reused. The queue also validates the check during preflight before opening the Editor.
+- Keep Incomplete editing, the independent Price Update workflow, Product Library, data, and completion history unchanged. No schema or permission changes.
+- Add regression coverage for supplied price markup, normal price rows, unrelated Apply controls, mixed SKU rows, and stale checkpoints.
+
+## v1.3.28 — Loại Inactive review-blocked khỏi hàng đợi chỉnh sửa (2026-12-11)
+
+- Chỉ trong **Chỉnh sửa sản phẩm (tab Inactive)**: đọc `Review blocked reason` từ đúng ô Status và loại Goods ID khỏi danh sách đủ điều kiện, kể cả khi dòng có Edit hoặc Base Price tích xanh.
+- Nếu có nhiều SKU của cùng Goods ID, chỉ một dòng bị block là loại cả Goods ID; giữ nguyên thứ tự và số dòng đã quét, không thêm vào Listing Queue.
+- Bản quét Inactive cũ không có bằng chứng đã kiểm tra review-blocked sẽ yêu cầu quét lại một lần trước khi tạo batch; hàng đợi cũ thiếu xác minh dừng an toàn trước khi mở Editor.
+- Giữ nguyên Incomplete, Chỉnh sửa giá Inactive, Gallery, Get Product, Pricing, IndexedDB và lịch sử Submit. Không có thay đổi quyền extension.
+
 ## v1.3.27 — Product Library UI & Seller action labels (2026-12-10)
 
 - Đổi nhãn ba nút Seller thành **Chỉnh sửa sản phẩm (tab Incomplete)**, **Chỉnh sửa sản phẩm (tab Inactive)** và **Chỉnh sửa giá (tab Inactive)**; giữ nguyên ID và handler.

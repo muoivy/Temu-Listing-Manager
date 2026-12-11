@@ -15,7 +15,7 @@ async function fixture(run){
   database.productsAll=async()=>data.sources;database.listingsForMall=async()=>data.history;
   mallApi.requireSellerShopTab=async args=>{data.verifies.push(args);if(data.mallError)throw Error('Mall changed');return args;};
   const service=new serviceApi.PriceUpdateService({snapshot:async()=>data.initial});
-  const state={schema:1,revision:1,status:'Ready',plan:{id:'plan-a',sellerMallId:mall,tabId:3,windowId:1,capturedAt:new Date().toISOString(),settings:{...DEFAULT_COMPETITOR_PRICING},items:[structuredClone(priceItem)]},selectedIds:[],pauseRequested:false,receipts:[],updatedAt:new Date().toISOString()};
+  const state={schema:1,revision:1,status:'Ready',plan:{id:'plan-a',inactiveRestrictionsVersion:1,sellerMallId:mall,tabId:3,windowId:1,capturedAt:new Date().toISOString(),settings:{...DEFAULT_COMPETITOR_PRICING},items:[structuredClone(priceItem)]},selectedIds:[],pauseRequested:false,receipts:[],updatedAt:new Date().toISOString()};
   service.engine.snapshot=async()=>structuredClone(state);
   service.engine.start=async(...args)=>{data.starts.push(args);return structuredClone(state);};
   try{await run({service,data,state});}finally{globalThis.chrome=oldChrome;database.productsAll=oldProducts;database.listingsForMall=oldHistory;mallApi.requireSellerShopTab=oldVerify;}
@@ -49,4 +49,10 @@ test('Paused price checkpoint blocks other Seller navigation; completed work rel
   await assert.rejects(service.assertOtherOperationAllowed(),/Hàng đợi giá/);
   state.status='Completed';
   await service.assertOtherOperationAllowed();
+}));
+
+test('Price start refuses a saved plan from before the shared Inactive restriction check',()=>fixture(async({service,data,state})=>{
+  delete state.plan.inactiveRestrictionsVersion;
+  await assert.rejects(service.start('plan-a',['price-item']),error=>error.code==='PRICE_INACTIVE_RESCAN_REQUIRED');
+  assert.equal(data.starts.length,0);
 }));

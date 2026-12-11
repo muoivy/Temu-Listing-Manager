@@ -373,3 +373,27 @@ test('no refresh happens before the first item or while a result popup remains o
   assert.equal(allClicks,0);
   assert.equal(p.calls.submit,1);
 });
+
+test('A Review blocked reason on the current Inactive row prevents opening the price editor',async()=>{
+  const p=mount();
+  const row=document.querySelector('#products tbody tr');
+  const status=row.cells[2];
+  status.querySelector('[class*="subTag-"]').textContent='Review blocked reason';
+  const result=await p.act('PRICE_PREPARE');
+  assert.equal(result.ok,false);assert.equal(result.data.clicked,false);
+  assert.equal(result.error.code,'PRICE_INACTIVE_BLOCKED');
+  assert.equal(p.calls.pencil,0);assert.equal(p.calls.submit,0);
+});
+
+test('A visible Apply in this row Base Price cell prevents price editing before opening any popup',async()=>{
+  const p=mount();
+  const base=document.querySelector('#products tbody tr [class*="supplyPrice-"]');
+  const offer=document.createElement('div');
+  offer.className='box-1sOr6';
+  offer.innerHTML='<div class="price-2LaMu">$26.23</div><div class="textButton-31ia9" role="button"><span>Apply</span></div>';
+  base.closest('td').append(offer);
+  const result=await p.act('PRICE_PREPARE');
+  assert.equal(result.ok,false);assert.equal(result.data.clicked,false);
+  assert.equal(result.error.code,'PRICE_INACTIVE_BLOCKED');
+  assert.equal(p.calls.pencil,0);assert.equal(p.calls.submit,0);
+});

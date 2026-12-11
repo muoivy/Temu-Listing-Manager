@@ -1,6 +1,6 @@
 {
   "name": "temu-listing-manager",
-  "version": "1.3.27",
+  "version": "1.3.30",
   "private": true,
   "type": "module",
   "description": "Standalone Manifest V3 Temu competitor research, Product Library, price estimates and verified Seller listing queue",

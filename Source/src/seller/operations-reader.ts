@@ -1,7 +1,8 @@
+import {hasReviewBlockedReason} from './inactive-restrictions';
 import {AppError} from '../shared/errors';
 import type {SellerOperationPage,SellerOperationProduct,SellerProductsView} from './operations';
 import {SellerOperationIdentityGuard,sellerOperationRowSignature} from './operations-identity';
-import {clickControl,isBusy,isVisible,normalizeText,waitFor} from '../content/dom';
+import {clickControl,exactElements,isBusy,isVisible,normalizeText,waitFor} from '../content/dom';
 import {basePriceCell,hasApprovedBasePrice,productSearchInput,rowGoodsId,statusCell} from '../content/selectors';
 import {sellerProductsTabControl,sellerProductsTabState} from './tab-state';
 import {advancePage,firstPage,paginationView,sellerTotalRows} from './pagination';
@@ -106,11 +107,23 @@ function skuIds(cell:Element|undefined):string[] {
 }
 export function parseVisibleSellerStatus(text:string):{status:string;substatus:string} {
   const status=text.match(/\b(?:Incomplete|Inactive|Active)\b/i)?.[0]??'';
-  const substatus=text.match(/\b(?:Product to be completed|In process|Under review|Pending review|Reviewing|Rejected)\b/i)?.[0]??'';
+  const substatus=hasReviewBlockedReason(text)?'Review blocked reason'
+    :text.match(/\b(?:Product to be completed|In process|Under review|Pending review|Reviewing|Rejected)\b/i)?.[0]??'';
   return {status,substatus};
 }
 function statusParts(cell:Element|undefined):{status:string;substatus:string} {
   return parseVisibleSellerStatus(content(cell));
+}
+/** Only the Base Price cell matters. Temu's unaccepted price suggestion has
+ * a second dollar amount and a visible 'Apply' control beside it. A plain
+ * price pencil, another column's Apply button, or the product title are NOT
+ * grounds for excluding the Seller product. */
+export function hasPendingBasePriceApply(row:HTMLTableRowElement):boolean {
+  const cell=basePriceCell(row);
+  if(!cell)return false;
+  // Exact leaf text survives Temu's concatenated textContent (e.g. $26.23Apply).
+  // The label may live in a clickable DIV instead of an actual BUTTON.
+  return exactElements(cell,'button,[role="button"],a,span,div','Apply').length>0;
 }
 /** Shared row presentation extractor; no Seller DOM changes. Initial Listing
  * uses it only for optional preview metadata, not for eligibility. */
@@ -124,6 +137,7 @@ export function recordFromRow(row:HTMLTableRowElement,goodsId:string,page:number
   const quantity=quantityText.match(/^\s*([\d,]+)(?=\s|$)/)?.[1]?.trim()??'';
   return {goodsId,skuIds:skuIds(product),productTitle:firstProductTitle(product),category:categoryText(product),
     status:status.status,substatus:status.substatus,basePrice:price,priceApproved:hasApprovedBasePrice(row),
+    priceOfferApply:hasPendingBasePriceApply(row),
     quantity,page,orderIndex:index};
 }
 /** Only navigation tabs and pagination are clicked; product fields are never written. */

@@ -35,6 +35,7 @@ exports.isExplicitSubmissionSuccess = isExplicitSubmissionSuccess;
 exports.assertSellerLocation = assertSellerLocation;
 exports.validateImagePayload = validateImagePayload;
 exports.payloadToFile = payloadToFile;
+const inactive_edit_policy_1 = require("../seller/inactive-edit-policy");
 const config_1 = require("../shared/config");
 const errors_1 = require("../shared/errors");
 const dom_1 = require("./dom");
@@ -169,7 +170,7 @@ class TemuAdapter {
                 case 'SCAN_TARGET_PAGE': {
                     if (action.view === 'Inactive') {
                         const p = (0, operations_reader_1.readSellerOperationsPage)('Inactive');
-                        const targets = p.products.map((r, index) => ({ goodsId: r.goodsId, orderIndex: index, eligible: true, statusText: 'Inactive', approvedBasePrice: false, page: p.currentPage ?? 1, productTitle: r.productTitle, skuIds: r.skuIds, category: r.category, basePrice: r.basePrice, quantity: r.quantity }));
+                        const targets = p.products.map((r, index) => (0, inactive_edit_policy_1.inactiveEditTarget)(r, index));
                         return { ok: true, data: { targets, pageSignature: p.pageSignature, hasNext: p.hasNext, paginationUncertain: p.paginationUncertain, currentPage: p.currentPage, totalRows: p.totalRows } };
                     }
                     await (0, target_scanner_1.ensureIncompleteForScan)();
@@ -626,8 +627,93 @@ function payloadToFile(image) {
 2:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.hasReviewBlockedReason = void 0;
+exports.inactiveEditTarget = inactiveEditTarget;
+exports.eligibleInactiveEditTargets = eligibleInactiveEditTargets;
+const inactive_restrictions_1 = require("./inactive-restrictions");
+// Kept as a public re-export for existing reader/tests; the implementation is
+// shared with the price-update queue via inactive-restrictions.ts.
+var inactive_restrictions_2 = require("./inactive-restrictions");
+Object.defineProperty(exports, "hasReviewBlockedReason", { enumerable: true, get: function () { return inactive_restrictions_2.hasReviewBlockedReason; } });
+/** Adapt verified Inactive Seller metadata into the existing Product Edit queue. */
+function inactiveEditTarget(row, index) {
+    const restriction = (0, inactive_restrictions_1.inactiveRowRestriction)(row);
+    return { goodsId: row.goodsId, orderIndex: index, eligible: !restriction,
+        statusText: restriction?.code === 'review-blocked' ? 'Review blocked reason'
+            : restriction?.code === 'price-suggestion-apply' ? 'Base price suggestion: Apply'
+                : restriction?.code === 'not-checked' ? 'Base Price Apply check missing' : 'Inactive',
+        approvedBasePrice: false, inactiveReviewChecked: true, inactivePriceOfferBlocked: row.priceOfferApply,
+        page: row.page, productTitle: row.productTitle, skuIds: row.skuIds,
+        category: row.category, basePrice: row.basePrice, quantity: row.quantity };
+}
+/** Never queue a Goods ID whose ANY SKU is blocked, including later pages. */
+function eligibleInactiveEditTargets(rows) {
+    const restrictions = (0, inactive_restrictions_1.inactiveRestrictionsByGoodsId)(rows.map(row => ({
+        goodsId: row.goodsId, substatus: row.statusText, priceOfferApply: row.inactivePriceOfferBlocked
+    })));
+    const blocked = new Set(rows.filter(row => !row.eligible || row.inactiveReviewChecked !== true)
+        .map(row => row.goodsId));
+    for (const id of restrictions.keys())
+        blocked.add(id);
+    const seen = new Set();
+    return rows.filter(row => {
+        if (blocked.has(row.goodsId) || seen.has(row.goodsId))
+            return false;
+        seen.add(row.goodsId);
+        return true;
+    });
+}
+
+},
+3:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.INACTIVE_RESTRICTIONS_VERSION = void 0;
+exports.hasReviewBlockedReason = hasReviewBlockedReason;
+exports.inactiveRowRestriction = inactiveRowRestriction;
+exports.inactiveRestrictionsByGoodsId = inactiveRestrictionsByGoodsId;
+/** Shared safety policy for every write initiated from Seller Products > Inactive.
+ * Product editing and Base Price updating must evaluate the same row evidence.
+ * The version is stored on new Price plans to reject pre-policy previews. */
+exports.INACTIVE_RESTRICTIONS_VERSION = 1;
+function hasReviewBlockedReason(text) {
+    return typeof text === 'string' && /review\s*blocked\s*reason/i.test(text);
+}
+/** An exact visible Apply control must be read from the row's BASE PRICE cell
+ * by operations-reader. Never match a site-wide Apply button. */
+function inactiveRowRestriction(row) {
+    if (hasReviewBlockedReason(row.substatus))
+        return {
+            code: 'review-blocked', reason: 'Review blocked reason: Temu đang chặn đánh giá sản phẩm; không chỉnh sửa trong tab Inactive.'
+        };
+    if (row.priceOfferApply === true)
+        return {
+            code: 'price-suggestion-apply', reason: 'Giá Base có đề xuất kèm nút Apply; không chỉnh sửa sản phẩm hoặc giá trong tab Inactive.'
+        };
+    if (row.priceOfferApply !== false)
+        return {
+            code: 'not-checked', reason: 'Chưa xác minh trạng thái Apply trong ô Base Price; hãy quét lại tab Inactive.'
+        };
+    return undefined;
+}
+/** The scope of both operations is Goods ID. If even one of its SKU rows is
+ * blocked, reject the entire Goods ID regardless of row/page order. */
+function inactiveRestrictionsByGoodsId(rows) {
+    const restricted = new Map();
+    for (const row of rows) {
+        const rule = inactiveRowRestriction(row);
+        if (rule && !restricted.has(row.goodsId))
+            restricted.set(row.goodsId, rule);
+    }
+    return restricted;
+}
+
+},
+4:function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.STEP_LABELS = exports.LOCAL_ROOT_KEY = exports.DB_VERSION = exports.DB_NAME = exports.DEFAULT_SELLER_MALL_ID = exports.MAX_TITLE_LENGTH = exports.MIN_IMAGE_EDGE = exports.MAX_IMAGE_BYTES = exports.TEMU_ORIGIN = exports.IMAGES_PER_ITEM = exports.DEFAULT_TIMING = exports.STATE_KEY = exports.APP_VERSION = void 0;
-exports.APP_VERSION = '1.3.27';
+exports.APP_VERSION = '1.3.30';
 exports.STATE_KEY = 'topSalesManagerStateV1';
 exports.DEFAULT_TIMING = { stepDelayMs: 3_000, itemDelayMs: 5_000 };
 exports.IMAGES_PER_ITEM = 1;
@@ -646,7 +732,7 @@ exports.STEP_LABELS = {
 };
 
 },
-3:function(require,module,exports){
+5:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppError = void 0;
@@ -673,7 +759,7 @@ function toIssue(error, step) {
 }
 
 },
-4:function(require,module,exports){
+6:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.normalizeText = void 0;
@@ -821,7 +907,7 @@ function isBusy(scope) {
 }
 
 },
-5:function(require,module,exports){
+7:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.descriptionStepControl = descriptionStepControl;
@@ -849,7 +935,7 @@ function descriptionStepControl(doc = document) {
 }
 
 },
-6:function(require,module,exports){
+8:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PriceEditor = void 0;
@@ -857,6 +943,7 @@ const config_1 = require("../shared/config");
 const errors_1 = require("../shared/errors");
 const operations_reader_1 = require("../seller/operations-reader");
 const operations_1 = require("../seller/operations");
+const inactive_restrictions_1 = require("../seller/inactive-restrictions");
 const tab_state_1 = require("../seller/tab-state");
 const selectors_1 = require("./selectors");
 const dom_1 = require("./dom");
@@ -977,6 +1064,11 @@ function liveRow(target, requireOldPrice) {
     if (rows.length !== 1)
         throw new errors_1.AppError('PRICE_ROW_AMBIGUOUS', 'Không xác định được duy nhất dòng Goods ID cần sửa giá.');
     const row = rows[0], record = (0, operations_reader_1.recordFromRow)(row, target.goodsId, 1, 0);
+    // Live pre-click guard: status/pricing may change AFTER a preview was scanned.
+    // Also protects legacy saved plans when they are resumed after an upgrade.
+    const restriction = (0, inactive_restrictions_1.inactiveRowRestriction)(record);
+    if (restriction)
+        throw new errors_1.AppError('PRICE_INACTIVE_BLOCKED', restriction.reason);
     if (record.skuIds.length !== 1 || record.skuIds[0] !== target.skuId)
         throw new errors_1.AppError('PRICE_SKU_MISMATCH', 'SKU trên Seller không khớp mục đã chọn. Không áp giá cho nhóm SKU chưa xác định.');
     if (record.status !== 'Inactive' || !sameTitle(record.productTitle, target.productTitle))
@@ -1438,19 +1530,21 @@ class PriceEditor {
 exports.PriceEditor = PriceEditor;
 
 },
-7:function(require,module,exports){
+9:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseVisibleSellerGoodsIds = parseVisibleSellerGoodsIds;
 exports.parseVisibleSellerTitle = parseVisibleSellerTitle;
 exports.parseVisibleSellerSkuIds = parseVisibleSellerSkuIds;
 exports.parseVisibleSellerStatus = parseVisibleSellerStatus;
+exports.hasPendingBasePriceApply = hasPendingBasePriceApply;
 exports.recordFromRow = recordFromRow;
 exports.ensureSellerOperationsView = ensureSellerOperationsView;
 exports.prepareSellerOperationsRead = prepareSellerOperationsRead;
 exports.readSellerOperationsPage = readSellerOperationsPage;
 exports.nextSellerOperationsPage = nextSellerOperationsPage;
 exports.restoreSellerOperationsFirstPage = restoreSellerOperationsFirstPage;
+const inactive_restrictions_1 = require("./inactive-restrictions");
 const errors_1 = require("../shared/errors");
 const operations_identity_1 = require("./operations-identity");
 const dom_1 = require("../content/dom");
@@ -1567,11 +1661,24 @@ function skuIds(cell) {
 }
 function parseVisibleSellerStatus(text) {
     const status = text.match(/\b(?:Incomplete|Inactive|Active)\b/i)?.[0] ?? '';
-    const substatus = text.match(/\b(?:Product to be completed|In process|Under review|Pending review|Reviewing|Rejected)\b/i)?.[0] ?? '';
+    const substatus = (0, inactive_restrictions_1.hasReviewBlockedReason)(text) ? 'Review blocked reason'
+        : text.match(/\b(?:Product to be completed|In process|Under review|Pending review|Reviewing|Rejected)\b/i)?.[0] ?? '';
     return { status, substatus };
 }
 function statusParts(cell) {
     return parseVisibleSellerStatus(content(cell));
+}
+/** Only the Base Price cell matters. Temu's unaccepted price suggestion has
+ * a second dollar amount and a visible 'Apply' control beside it. A plain
+ * price pencil, another column's Apply button, or the product title are NOT
+ * grounds for excluding the Seller product. */
+function hasPendingBasePriceApply(row) {
+    const cell = (0, selectors_1.basePriceCell)(row);
+    if (!cell)
+        return false;
+    // Exact leaf text survives Temu's concatenated textContent (e.g. $26.23Apply).
+    // The label may live in a clickable DIV instead of an actual BUTTON.
+    return (0, dom_1.exactElements)(cell, 'button,[role="button"],a,span,div', 'Apply').length > 0;
 }
 /** Shared row presentation extractor; no Seller DOM changes. Initial Listing
  * uses it only for optional preview metadata, not for eligibility. */
@@ -1585,6 +1692,7 @@ function recordFromRow(row, goodsId, page, index) {
     const quantity = quantityText.match(/^\s*([\d,]+)(?=\s|$)/)?.[1]?.trim() ?? '';
     return { goodsId, skuIds: skuIds(product), productTitle: firstProductTitle(product), category: categoryText(product),
         status: status.status, substatus: status.substatus, basePrice: price, priceApproved: (0, selectors_1.hasApprovedBasePrice)(row),
+        priceOfferApply: hasPendingBasePriceApply(row),
         quantity, page, orderIndex: index };
 }
 /** Only navigation tabs and pagination are clicked; product fields are never written. */
@@ -1670,7 +1778,7 @@ async function restoreSellerOperationsFirstPage(view) {
 }
 
 },
-8:function(require,module,exports){
+10:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SellerOperationIdentityGuard = void 0;
@@ -1711,7 +1819,7 @@ class SellerOperationIdentityGuard {
 exports.SellerOperationIdentityGuard = SellerOperationIdentityGuard;
 
 },
-9:function(require,module,exports){
+11:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FORM_NAMES = exports.CAROUSEL_ID = exports.FORM_SELECTOR = void 0;
@@ -1996,7 +2104,7 @@ function productSearchInput(doc = document) {
 }
 
 },
-10:function(require,module,exports){
+12:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sellerProductsTabState = sellerProductsTabState;
@@ -2127,7 +2235,7 @@ function sellerProductsTabControl(tabName, doc = document) {
 }
 
 },
-11:function(require,module,exports){
+13:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.sellerTotalRows = sellerTotalRows;
@@ -2331,7 +2439,7 @@ async function advancePage(signature, expectedSignature) {
 }
 
 },
-12:function(require,module,exports){
+14:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.viewForSellerOperation = viewForSellerOperation;
@@ -2371,7 +2479,7 @@ function decideSellerOperationPage(input) {
 }
 
 },
-13:function(require,module,exports){
+15:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.findSubmissionSuccessModal = findSubmissionSuccessModal;
@@ -2412,7 +2520,7 @@ function findSubmissionSuccessModal(doc = document) {
 }
 
 },
-14:function(require,module,exports){
+16:function(require,module,exports){
 "use strict";
 /**
  * Read-only carousel upload evidence. React can remount the first upload tile
@@ -2500,7 +2608,7 @@ function imagePreviewDiagnostic(modal, primary) {
 }
 
 },
-15:function(require,module,exports){
+17:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.pageSignature = pageSignature;
@@ -2603,7 +2711,7 @@ async function nextTargetPage(expectedSignature) {
 }
 
 },
-16:function(require,module,exports){
+18:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.findConfirmedSubmission = findConfirmedSubmission;
@@ -2689,7 +2797,7 @@ function approvedSubmissionRowStatus(row) {
 }
 
 },
-17:function(require,module,exports){
+19:function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.findSellerListingAcrossPages = findSellerListingAcrossPages;
@@ -2768,7 +2876,7 @@ async function locateSellerListing(goodsId) {
 }
 
 }};
-const deps={"0":{"./adapter":1,"../shared/config":2},"1":{"../shared/config":2,"../shared/errors":3,"./dom":4,"./navigation":5,"./price-editor":6,"./submission-modal":13,"./upload-state":14,"../seller/target-scanner":15,"../seller/submission-locator":16,"../seller/pagination":11,"../seller/operations-reader":7,"./selectors":9},"2":{},"3":{},"4":{"../shared/errors":3},"5":{"./dom":4},"6":{"../shared/config":2,"../shared/errors":3,"../seller/operations-reader":7,"../seller/operations":12,"../seller/tab-state":10,"./selectors":9,"./dom":4},"7":{"../shared/errors":3,"./operations-identity":8,"../content/dom":4,"../content/selectors":9,"./tab-state":10,"./pagination":11},"8":{"../shared/errors":3},"9":{"../shared/errors":3,"./dom":4},"10":{"../content/dom":4,"../content/selectors":9},"11":{"../shared/errors":3,"../content/dom":4},"12":{"../shared/errors":3},"13":{"./dom":4},"14":{},"15":{"../shared/errors":3,"../content/dom":4,"../content/selectors":9,"./tab-state":10,"./pagination":11,"./operations-reader":7},"16":{"../shared/errors":3,"../content/dom":4,"./tab-state":10,"./listing-locator":17,"./target-scanner":15,"./pagination":11,"../content/selectors":9},"17":{"../shared/errors":3,"./pagination":11,"./target-scanner":15,"../content/selectors":9}};
+const deps={"0":{"./adapter":1,"../shared/config":4},"1":{"../seller/inactive-edit-policy":2,"../shared/config":4,"../shared/errors":5,"./dom":6,"./navigation":7,"./price-editor":8,"./submission-modal":15,"./upload-state":16,"../seller/target-scanner":17,"../seller/submission-locator":18,"../seller/pagination":13,"../seller/operations-reader":9,"./selectors":11},"2":{"./inactive-restrictions":3},"3":{},"4":{},"5":{},"6":{"../shared/errors":5},"7":{"./dom":6},"8":{"../shared/config":4,"../shared/errors":5,"../seller/operations-reader":9,"../seller/operations":14,"../seller/inactive-restrictions":3,"../seller/tab-state":12,"./selectors":11,"./dom":6},"9":{"./inactive-restrictions":3,"../shared/errors":5,"./operations-identity":10,"../content/dom":6,"../content/selectors":11,"./tab-state":12,"./pagination":13},"10":{"../shared/errors":5},"11":{"../shared/errors":5,"./dom":6},"12":{"../content/dom":6,"../content/selectors":11},"13":{"../shared/errors":5,"../content/dom":6},"14":{"../shared/errors":5},"15":{"./dom":6},"16":{},"17":{"../shared/errors":5,"../content/dom":6,"../content/selectors":11,"./tab-state":12,"./pagination":13,"./operations-reader":9},"18":{"../shared/errors":5,"../content/dom":6,"./tab-state":12,"./listing-locator":19,"./target-scanner":17,"./pagination":13,"../content/selectors":11},"19":{"../shared/errors":5,"./pagination":13,"./target-scanner":17,"../content/selectors":11}};
 const cache={};
 function load(id){if(cache[id])return cache[id].exports;const m={exports:{}};cache[id]=m;modules[id]((s)=>{const dep=deps[id][s];if(dep===undefined)throw Error('Missing module '+s);return load(dep);},m,m.exports);return m.exports;}
 load(0);

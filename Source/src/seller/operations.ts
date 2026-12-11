@@ -13,6 +13,8 @@ export interface SellerOperationProduct {
   substatus:string;
   basePrice:string;
   priceApproved:boolean;
+  /** True only for a visible Apply control in THIS row's Base Price cell. */
+  priceOfferApply?:boolean;
   initialPriceEvidence?:'green-check'|'edit-action';
   quantity:string;
   page:number;

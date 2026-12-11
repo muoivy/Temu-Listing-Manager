@@ -16,7 +16,7 @@ test('two sequential batches work on one snapshot, with no rescan and no duplica
       action.type==='PRICE_SUBMIT'?ok('submitted',{evidence:evidence(action.target)}):ok('dismissed');},
     lease:job=>job(),delay:async()=>{},now:()=>time,uuid:()=>`id-${++ids}`,timing:async()=>({stepDelayMs:0,itemDelayMs:0})});
   const a=product('400','500'),b=product('401','501');
-  const plan={id:'plan-1',sellerMallId:'300',tabId:12,windowId:1,capturedAt:new Date(time).toISOString(),
+  const plan={id:'plan-1',inactiveRestrictionsVersion:1,sellerMallId:'300',tabId:12,windowId:1,capturedAt:new Date(time).toISOString(),
     settings:{model:'promotion-plus-add-on',estimatedAddOnUsd:3,targetDifferenceUsd:0,promotionPercent:15},items:[a,b]};
   await engine.prepare(plan);
   await engine.start(plan.id,[a.id]);

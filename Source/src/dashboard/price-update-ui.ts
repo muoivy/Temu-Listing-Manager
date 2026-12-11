@@ -1,5 +1,6 @@
 import type {PriceItemStatus,PriceUpdateItem,PriceUpdatePlan,PriceUpdateState} from '../seller/price-update-types';
 import type {AppState} from '../shared/types';
+import {INACTIVE_RESTRICTIONS_VERSION} from '../seller/inactive-restrictions';
 
 export const PRICE_ITEM_LABELS:Record<PriceItemStatus,string>={
   ready:'Sẵn sàng cập nhật',blocked:'Chưa đủ điều kiện',unchanged:'Giá đã đúng',
@@ -12,6 +13,9 @@ export const PRICE_QUEUE_LABELS:Record<PriceUpdateState['status'],string>={
 export const PRICE_STEP_LABELS:Record<PriceUpdateItem['step'],string>={
   prepare:'Mở form và nhập giá',submit:'Gửi giá',confirm:'Xác nhận điều chỉnh',dismiss:'Đóng thông báo kết quả',done:'Đã xử lý'
 };
+export function pricePlanIsCurrent(plan:PriceUpdatePlan|undefined):boolean {
+  return plan?.inactiveRestrictionsVersion===INACTIVE_RESTRICTIONS_VERSION;
+}
 export function pricePlanForMall(state:PriceUpdateState|undefined,mallId:string):PriceUpdatePlan|undefined {
   return mallId&&state?.plan?.sellerMallId===mallId?state.plan:undefined;
 }
@@ -44,7 +48,7 @@ export function reconcilePriceSelection(state:PriceUpdateState|undefined,mallId:
   if(!plan)return {key:'',selected:new Set()};
   const key=`${mallId}:${plan.id}:${state!.status==='Completed'?'completed':'active'}`;
   if(!['Ready','Completed'].includes(state!.status))return {key,selected:new Set(state!.selectedIds)};
-  const ready=new Set(plan.items.filter(item=>item.status==='ready').map(item=>item.id));
+  const ready=new Set(pricePlanIsCurrent(plan)?plan.items.filter(item=>item.status==='ready').map(item=>item.id):[]);
   // The Completed transition changes the selection key exactly once. This
   // chooses untouched rows without overriding subsequent user deselection.
   return {key,selected:key===previousKey?new Set([...selected].filter(id=>ready.has(id))):ready};
@@ -57,8 +61,8 @@ export function priceControlState(state:PriceUpdateState|undefined,mallId:string
   const blocked=busy||initialRunning;
   return {
     selectedReady,
-    select:!blocked&&Boolean(plan)&&['Ready','Completed'].includes(state?.status??''),
-    start:!blocked&&Boolean(plan)&&['Ready','Completed'].includes(state?.status??'')&&selectedReady.length>0,
+    select:!blocked&&pricePlanIsCurrent(plan)&&['Ready','Completed'].includes(state?.status??''),
+    start:!blocked&&pricePlanIsCurrent(plan)&&['Ready','Completed'].includes(state?.status??'')&&selectedReady.length>0,
     pause:!busy&&state?.status==='Running',
     resume:!blocked&&Boolean(plan)&&paused&&!uncertain&&!items.some(item=>item.status==='error'),
     retry:!blocked&&Boolean(plan)&&paused&&!uncertain&&items.some(item=>item.status==='error'),

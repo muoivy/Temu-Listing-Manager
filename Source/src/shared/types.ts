@@ -42,6 +42,11 @@ export interface SellerTarget {goodsId:string; orderIndex:number; eligible:boole
   productTitle?:string; skuIds?:string[]; category?:string; basePrice?:string; quantity?:string;
   /** How the Incomplete price was accepted: green icon or editable numeric Base. */
   initialPriceEvidence?:'green-check'|'edit-action';
+  /** Inactive edit status was checked for Review blocked reason on the live Seller row. */
+  inactiveReviewChecked?:true;
+  /** Explicit check result for the price suggestion's Apply control.
+   * Undefined means an old checkpoint; never trust it for Inactive edits. */
+  inactivePriceOfferBlocked?:boolean;
 }
 export interface SkippedTarget {goodsId:string; orderIndex:number; reason:string; skippedAt:string; }
 export interface BatchRecord {id:string; createdAt:string; sourceKeys:string[]; sellerTargetCount:number; sellerMallId?:string; status:'created'|'running'|'paused'|'completed';}

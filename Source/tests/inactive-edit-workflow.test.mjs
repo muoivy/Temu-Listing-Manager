@@ -10,12 +10,14 @@ test('Inactive editing uses the existing Editor queue',async()=>{
  assert.equal((ui.match(/type:'CREATE_AND_START'/g)??[]).length,1);
  assert.match(engine,/draft\.targetView=command\.targetView/);
 });
-test('Inactive target scan bypasses only Status and Base approval',async()=>{
+test('Inactive target scan excludes Review blocked reason without requiring Base approval',async()=>{
  const [adapter,engine,bg]=await Promise.all([read('src/content/adapter.ts'),read('src/background/engine.ts'),read('src/background/index.ts')]);
  assert.match(adapter,/readSellerOperationsPage\('Inactive'\)/);
+ assert.match(adapter,/inactiveEditTarget\(r,index\)/);
  assert.match(adapter,/nextSellerOperationsPage\('Inactive'/);
  assert.match(engine,/this\.state\.targetView!=='Inactive' && !target\.approvedBasePrice/);
  assert.match(engine,/this\.state\.completionHistory\[current\.goodsId\]/);
  assert.match(bg,/const snapshot:TargetSnapshot=\{view,windowId/);
- assert.match(bg,/if\(view==='Inactive'\)\{rowsScanned\+\+;continue;\}/);
+ assert.match(bg,/eligibleInactiveEditTargets\(inactiveRows\)/);
+ assert.match(engine,/target\.inactiveReviewChecked!==true/);
 });

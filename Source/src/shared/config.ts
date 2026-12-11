@@ -1,4 +1,4 @@
-export const APP_VERSION='1.3.27';
+export const APP_VERSION='1.3.30';
 export const STATE_KEY='topSalesManagerStateV1';
 export const DEFAULT_TIMING={stepDelayMs:3_000,itemDelayMs:5_000} as const;
 export const IMAGES_PER_ITEM=1;

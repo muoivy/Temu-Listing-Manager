@@ -62,6 +62,8 @@ export interface PriceUpdateItem {
 }
 
 export interface PriceUpdatePlan {
+  /** Missing from previews created before the shared Inactive edit restrictions. */
+  inactiveRestrictionsVersion?:number;
   id:string;
   sellerMallId:string;
   tabId:number;

@@ -7,7 +7,7 @@ const now=Date.parse('2026-12-04T03:00:00Z'),date=new Date(now).toISOString();
 const title='Strawberry Fruit and Yogurt Snacks Value Pack, 20 Packs';
 const source={key:'100:200',mallId:'100',sourceGoodsId:'200',title,price:32.85};
 const receipt={key:'300:200',sellerMallId:'300',sourceGoodsId:'200',sourceKey:source.key,targetGoodsId:'400',submittedAt:date,legacyImported:false,submittedTitle:title};
-const row={goodsId:'400',skuIds:['500'],productTitle:title,status:'Inactive',substatus:'',basePrice:'$99.00',priceApproved:true,page:1,orderIndex:0};
+const row={goodsId:'400',skuIds:['500'],productTitle:title,status:'Inactive',substatus:'',basePrice:'$99.00',priceApproved:true,priceOfferApply:false,page:1,orderIndex:0};
 const snapshot=(rows=[row],extra={})=>({operation:'price',view:'Inactive',sellerMallId:'300',mallIdVerified:true,tabId:12,windowId:1,capturedAt:date,pagesScanned:1,products:structuredClone(rows),complete:true,...extra});
 const plan=(rows=[row],receipts=[receipt],sources=[source],settings=DEFAULT_COMPETITOR_PRICING,history=[])=>buildPriceUpdatePlan(snapshot(rows),structuredClone(receipts),structuredClone(sources),settings,history,now);
 const item=(...args)=>plan(...args).items[0];

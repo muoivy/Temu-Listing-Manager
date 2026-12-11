@@ -4,6 +4,7 @@ import type {ContentResult} from '../shared/types';
 import type {PriceContentAction,PriceContentOutcome,PriceUpdateEvidence,PriceUpdateTarget} from '../seller/price-update-types';
 import {parseVisibleSellerGoodsIds,parseVisibleSellerSkuIds,prepareSellerOperationsRead,readSellerOperationsPage,nextSellerOperationsPage,recordFromRow} from '../seller/operations-reader';
 import {decideSellerOperationPage} from '../seller/operations';
+import {inactiveRowRestriction} from '../seller/inactive-restrictions';
 import {sellerProductsTabControl,sellerProductsTabState} from '../seller/tab-state';
 import {basePriceCell,hasApprovedBasePrice,rowGoodsId} from './selectors';
 import {clickControl,isBusy,isDisabled,isVisible,namedButton,normalizeText,notificationTexts,setTextInput,throwNewPageError,visibleValidationErrors,waitFor} from './dom';
@@ -112,6 +113,10 @@ function liveRow(target:PriceUpdateTarget,requireOldPrice:boolean):HTMLTableRowE
   const rows=productRows(target);
   if(rows.length!==1)throw new AppError('PRICE_ROW_AMBIGUOUS','Không xác định được duy nhất dòng Goods ID cần sửa giá.');
   const row=rows[0]!,record=recordFromRow(row,target.goodsId,1,0);
+  // Live pre-click guard: status/pricing may change AFTER a preview was scanned.
+  // Also protects legacy saved plans when they are resumed after an upgrade.
+  const restriction=inactiveRowRestriction(record);
+  if(restriction)throw new AppError('PRICE_INACTIVE_BLOCKED',restriction.reason);
   if(record.skuIds.length!==1||record.skuIds[0]!==target.skuId)
     throw new AppError('PRICE_SKU_MISMATCH','SKU trên Seller không khớp mục đã chọn. Không áp giá cho nhóm SKU chưa xác định.');
   if(record.status!=='Inactive'||!sameTitle(record.productTitle,target.productTitle))

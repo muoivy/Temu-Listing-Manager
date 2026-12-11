@@ -4,6 +4,7 @@ import {chromeDependencies} from './chrome-gateway';
 import {requireSellerShopTab} from './seller-mall-sync';
 import {listingsForMall,productsAll} from '../database/indexed-db';
 import {buildPriceUpdatePlan} from '../seller/price-update-plan';
+import {INACTIVE_RESTRICTIONS_VERSION} from '../seller/inactive-restrictions';
 import type {SellerOperationSnapshot} from '../seller/operations';
 import {PRICE_UPDATE_STORAGE_KEY} from '../seller/price-update-types';
 import type {PriceUpdatePlan,PriceUpdateState} from '../seller/price-update-types';
@@ -67,6 +68,9 @@ export class PriceUpdateService {
     const state=await this.engine.snapshot();
     const plan=state.plan;
     if(!plan||plan.id!==planId)throw new AppError('PRICE_PLAN_CHANGED','Bảng giá xem trước đã thay đổi. Tải lại danh sách Inactive.');
+    if(plan.inactiveRestrictionsVersion!==INACTIVE_RESTRICTIONS_VERSION)
+      throw new AppError('PRICE_INACTIVE_RESCAN_REQUIRED',
+        'Bảng giá cũ chưa kiểm tra Review blocked reason và giá đề xuất Apply. Hãy quét lại tab Inactive trước khi gửi giá.');
     await this.verify(plan);
     const [settings,sources,history]=await Promise.all([this.settings(),productsAll(),listingsForMall(plan.sellerMallId)]);
     if(JSON.stringify(settings)!==JSON.stringify(plan.settings))
